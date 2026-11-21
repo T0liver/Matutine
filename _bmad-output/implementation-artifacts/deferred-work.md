@@ -81,3 +81,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-1-9-keep-today-s-paper-on-the-next-morning-run.md`
   summary: The calendar permission row and the Android calendar query are not executed.
   evidence: The permission sentence is a constant, and device events are injected. Both are story 1.7, and this suite has no Compose or instrumented test.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-android-crash-dialog.md`
+  summary: Settings is still not composed in a test, so inlining the feed field again would stay green.
+  evidence: `PhoneSettingsVisibilityTest` checks flags only. The crash showed up on a cleared phone install, not in the JVM suite.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-android-crash-dialog.md`
+  summary: A newline in the Android notification body was not measured on the phone.
+  evidence: The default body `Today's edition is ready.` rendered after the fix. A crash would be proved by typing a line break into Notification text on a cleared install and watching logcat for `String.length()` in `getMayHaveNewLine`. Severity if true: high. Unverified.

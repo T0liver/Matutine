@@ -169,33 +169,14 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(text = "Feed", style = typography.body.copy(color = NewsprintColors.ink))
-            OutlinedTextField(
+            // An inline OutlinedTextField at this call site crashes Android text layout.
+            newsprintField(
                 value = feedUrl,
                 onValueChange = onFeedUrlChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = controlHeight),
-                singleLine = true,
                 isError = feedError != null,
-                textStyle = typography.body,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { onSaveFeed() }),
-                shape = RoundedCornerShape(4.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = NewsprintColors.ink,
-                    unfocusedBorderColor = NewsprintColors.ink,
-                    focusedContainerColor = NewsprintColors.field,
-                    unfocusedContainerColor = NewsprintColors.field,
-                    cursorColor = NewsprintColors.ink,
-                    focusedTextColor = NewsprintColors.ink,
-                    unfocusedTextColor = NewsprintColors.ink,
-                    errorBorderColor = NewsprintColors.error,
-                    errorCursorColor = NewsprintColors.error,
-                    errorTextColor = NewsprintColors.ink,
-                ),
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Done,
+                onDone = onSaveFeed,
             )
             if (feedError != null) {
                 Text(
