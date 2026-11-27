@@ -57,4 +57,12 @@ class EditionCopyTest {
         assertFalse(showsNoTopicLine(isSample = true, topics = listOf("Technology")))
         assertFalse(showsNoTopicLine(isSample = false, topics = listOf("Technology", "Video games")))
     }
+
+    @Test
+    fun calendarPermissionLineStaysOffTheSampleEdition() {
+        assertFalse(showsCalendarPermissionOff(isSample = true, permissionOff = true))
+        assertFalse(showsCalendarPermissionOff(isSample = true, permissionOff = false))
+        assertTrue(showsCalendarPermissionOff(isSample = false, permissionOff = true))
+        assertFalse(showsCalendarPermissionOff(isSample = false, permissionOff = false))
+    }
 }

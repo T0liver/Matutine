@@ -1,6 +1,10 @@
 # Contest: sample calendar and the Android permission line
 
-Status: ready to investigate on the connected phone, then implement.
+Status: done (2026-11-22).
+
+The sample page was showing "Calendar permission is off." above bundled events that never come from the phone. `showsCalendarPermissionOff` hides that sentence while the edition is a sample. A real edition still shows it when `READ_CALENDAR` is denied, and a denied read is still not stored as a successful calendar snapshot.
+
+Checked on SM-S916B. With permission denied, the sample calendar block kept "Team standup" 9:00 and "Lunch with Alex" 12:30 and no longer showed the permission sentence. After a feed was saved, Sunday's real edition included events from the phone calendar. Stories 1.1 and 1.7 stay unmarked.
 Suggested epic: contest-hardening (Stories 1.1 and 1.7). Do not mark those stories done from this ticket.
 
 ## Problem

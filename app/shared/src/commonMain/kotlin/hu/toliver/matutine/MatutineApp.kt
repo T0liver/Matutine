@@ -30,6 +30,7 @@ import hu.toliver.matutine.edition.readCalDavCalendar
 import hu.toliver.matutine.edition.readDeviceCalendar
 import hu.toliver.matutine.edition.readFeedDocument
 import hu.toliver.matutine.edition.summarizeWithGemini
+import hu.toliver.matutine.edition.showsCalendarPermissionOff
 import hu.toliver.matutine.edition.showsNoTopicLine
 import hu.toliver.matutine.edition.writesDeviceCalendarSnapshot
 import hu.toliver.matutine.settings.InterestsScreen
@@ -234,7 +235,9 @@ fun MatutineApp(
                 onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = false) },
                 onToggleTask = viewModel::toggleTask,
                 onAddTask = viewModel::addTask,
-                calendarPermissionOff = calendarPermissionOff,
+                calendarPermissionOff = ready?.let {
+                    showsCalendarPermissionOff(it.edition.isSample, calendarPermissionOff)
+                } == true,
                 onOpenCalendarPermission = ::openCalendarPermissionSettings,
                 editionLayoutId = viewModel.editionLayout,
                 sameDayExtras = ready?.sameDayExtras.orEmpty(),
