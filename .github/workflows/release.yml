@@ -190,6 +190,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -249,6 +252,7 @@ jobs:
       - name: Publish GitHub Release v0.1.0
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TARGET: "${{ github.event_name == 'push' && github.sha || github.event.pull_request.merge_commit_sha }}"
         run: |
           set -euo pipefail
@@ -270,15 +274,16 @@ jobs:
               exit 1
             fi
           done
-          if gh release view v0.1.0 >/dev/null 2>&1; then
-            gh release upload v0.1.0 "${files[@]}" --clobber
+          if gh release view v0.1.0 --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload v0.1.0 "${files[@]}" --repo "$GH_REPO" --clobber
           else
             gh release create v0.1.0 "${files[@]}" \
+              --repo "$GH_REPO" \
               --target "$RELEASE_TARGET" \
               --title "v0.1.0" \
               --notes "Matutine 0.1.0 judge downloads. The macOS dmg is unsigned and not notarized. Load the server tarball with docker load and keep the server on your LAN."
           fi
-          draft=$(gh release view v0.1.0 --json isDraft --jq .isDraft)
+          draft=$(gh release view v0.1.0 --repo "$GH_REPO" --json isDraft --jq .isDraft)
           if [[ "$draft" != "false" ]]; then
             echo "Release v0.1.0 must not be a draft" >&2
             exit 1
@@ -290,7 +295,7 @@ jobs:
             matutine-windows-v0.1.0.msi \
             matutine-macos-v0.1.0.dmg \
             matutine-server-v0.1.0.tar.gz | sort)
-          actual=$(gh release view v0.1.0 --json assets --jq '.assets[].name' | sort)
+          actual=$(gh release view v0.1.0 --repo "$GH_REPO" --json assets --jq '.assets[].name' | sort)
           if [[ "$expected" != "$actual" ]]; then
             echo "Release v0.1.0 assets are not exactly the six required names" >&2
             echo "actual:" >&2
