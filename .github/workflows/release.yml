@@ -37,6 +37,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The obsolete SDK "tools" package is no longer published. v3 still
+          # installs it by default, which fails the job before Gradle runs.
+          packages: platform-tools
 
       - name: Build release apk and aab
         run: ./gradlew :app:androidApp:assembleRelease :app:androidApp:bundleRelease --no-daemon
