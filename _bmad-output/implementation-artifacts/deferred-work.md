@@ -89,3 +89,23 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-contest-android-crash-dialog.md`
   summary: A newline in the Android notification body was not measured on the phone.
   evidence: The default body `Today's edition is ready.` rendered after the fix. A crash would be proved by typing a line break into Notification text on a cleared install and watching logcat for `String.length()` in `getMayHaveNewLine`. Severity if true: high. Unverified.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts-2.md`
+  summary: The published Android APK is unsigned, so a phone will not install it.
+  evidence: `apksigner` on `matutine-android-v0.1.0.apk` reports `DOES NOT VERIFY` and `Missing META-INF/MANIFEST.MF`. `assembleRelease` had no `signingConfig` before this story, and the spec forbids adding signing.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts-2.md`
+  summary: A cancelled publish job could leave Release v0.1.0 with a partial asset list.
+  evidence: `cancel-in-progress` is on, and `gh release upload --clobber` is not transactional. Both publish runs finished with all six files. Severity if true: medium. Unverified.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts-2.md`
+  summary: A closed pull request labeled version may not check out or may tag the wrong commit.
+  evidence: The publish path that ran was a push to `release`. An empty `merge_commit_sha` exits 1. A squash merge or a deleted `refs/pull/*/merge` ref was not run. The checkout trigger predates this story.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts-2.md`
+  summary: Creating the release when tag v0.1.0 already exists may ignore `--target`.
+  evidence: The live path uploads because the release already exists. Severity if true: medium. Unverified.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts-2.md`
+  summary: A failed clobber upload could remove the six files and skip the name check.
+  evidence: The script exits on upload failure before the name check. The second publish run succeeded and the six names are still attached. Severity if true: high. Unverified.

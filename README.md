@@ -69,7 +69,7 @@ No login, API key, or Interests screen appears on this path.
 
 Use a home or office LAN. **Do not** expose the server to the public internet — no reverse proxy, port forwarding, or tunnel for the contest judge path.
 
-Download [`matutine-server-v0.1.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-server-v0.1.0.tar.gz) and load that image (this is `docker load`, not a registry pull):
+Download [`matutine-server-v0.1.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-server-v0.1.0.tar.gz) and load that image (this is `docker load`, not a registry pull). The `-i` argument is the path to that downloaded file: run the command from the directory that contains it, or pass a path to it:
 
 ```bash
 docker load -i matutine-server-v0.1.0.tar.gz

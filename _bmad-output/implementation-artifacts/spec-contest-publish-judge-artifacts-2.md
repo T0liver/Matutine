@@ -74,10 +74,29 @@ context: []
 - The Android job passes `packages: platform-tools` because `android-actions/setup-android@v3` still tries to install the removed SDK `tools` package.
 - The publish job checks out the repo and passes `--repo` so `gh release create` can tag `v0.1.0` without discovering the repository from an empty workspace.
 - Publishing run: https://github.com/T0liver/Matutine/actions/runs/46149915755
+- Review patch: label checks use exact membership, and the README says `docker load -i` takes the path to the downloaded tarball.
 
 ## Spec Change Log
 
 ## Review Triage Log
+
+- `false` — Publish `if` drops `success()` and still runs after a failed build. Run 46147453723 failed Android and skipped Publish GitHub Release.
+- `low` — `contains(join(labels, ','), 'version')` matches a label that merely contains that substring, then `--clobber`s `v0.1.0`. The expression is real at `release.yml` lines 186–189 and on the five build jobs. Route: patch, exact label membership.
+- `low` — A later push uploads assets and leaves tag `v0.1.0` on `15bdced`. Rejected: that commit created the release, the later commit only added the ticket note, and the spec does not require moving the tag.
+- `false` — Draft check runs after upload so a draft stays a draft. Create does not pass `--draft`; the live release has `isDraft` false, and a draft fails the job.
+- `low` — A failed name check leaves leftover assets. Rejected: upload sends exactly the six names, and the live release is exactly those six.
+- `maybe-false` — `cancel-in-progress` can cut `--clobber` off halfway. Not observed; both publish jobs finished. If true, a judge could see a partial asset list. Deferred.
+- `maybe-false` — Closed `version` PR checkout uses a merge ref GitHub deletes, and `merge_commit_sha` can be null or a squash commit. The push path is what published `v0.1.0`. An empty SHA exits 1. Deferred as a pre-existing closed-PR trigger.
+- `high` — `matutine-android-v0.1.0.apk` has no `META-INF/MANIFEST.MF`; `apksigner` reports `DOES NOT VERIFY`. Rejected for this story: `assembleRelease` had no `signingConfig` before this change, and the frozen spec forbids adding signing.
+- `false` — Desktop downloads omit install and Gatekeeper steps. The README labels the dmg unsigned and not notarized and keeps the local steps the spec required.
+- `low` — `docker load -i matutine-server-v0.1.0.tar.gz` does not say the argument is a path to the downloaded file. Route: patch, one sentence in the server judge path.
+- `low` — No note that the deb and image are linux/amd64 and the dmg is the `macos-latest` architecture. Rejected: the spec requires matching runners, and a new architecture essay is more than a direct correction for everyday contest use.
+- `false` — Public names say `v0.1.0` while `versionName` stays `1.0` and `packageVersion` stays `1.0.0`. The spec requires those Gradle versions to stay.
+- `false` — No checksum assets and no CI scan for secrets in the image. The spec requires exactly six names. Image inspect showed app env `MATUTINE_DATA` only.
+- `low` — Existing release is not retargeted when assets are re-uploaded. Same evidence as the tag row above. Rejected.
+- `maybe-false` — `gh release create --target` is ignored when tag `v0.1.0` already exists and the release does not. The live path is `gh release upload` because the release exists. Deferred.
+- `maybe-false` — `gh release upload --clobber` can delete assets before a failed upload, and the name check then does not run. The second publish run succeeded and the six names are still attached. Deferred.
+- `false` — Two publish jobs can `--clobber` at once. Concurrency is `release-${{ github.event_name }}-${{ github.ref }}` with `cancel-in-progress`; the second push started after the first run completed.
 
 ## Verification
 
