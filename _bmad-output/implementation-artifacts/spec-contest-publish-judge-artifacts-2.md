@@ -2,7 +2,7 @@
 title: 'Publish a 0.1.0 GitHub Release the judge can download'
 type: 'feature'
 created: '2026-11-28'
-status: 'in-progress'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: 'cf8747edef476d349b8927f4feeacb45575e8b7a'
@@ -57,11 +57,11 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `.github/workflows/release.yml` — add a publish job that downloads the five build artifacts, renames the single file in each to the six required names, and publishes GitHub Release `v0.1.0` — judges download one release, not Actions artifacts.
-- [ ] `README.md` — add the `v0.1.0` download links beside the existing local Desktop, Android, and server steps, including `docker load` for `matutine-server-v0.1.0.tar.gz` — the judge path offers the release and the local build.
-- [ ] Push `main`, then create and push `release` at that commit (no force) — the push is what runs the finished workflow.
-- [ ] `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts.md` — after the run succeeds, append the workflow run URL — the ticket asks for that link.
-- [ ] Confirm the six release assets and that the image build has no secret build-args — this is the check for the matrix; there is no local unit test for Actions.
+- [x] `.github/workflows/release.yml` — add a publish job that downloads the five build artifacts, renames the single file in each to the six required names, and publishes GitHub Release `v0.1.0` — judges download one release, not Actions artifacts.
+- [x] `README.md` — add the `v0.1.0` download links beside the existing local Desktop, Android, and server steps, including `docker load` for `matutine-server-v0.1.0.tar.gz` — the judge path offers the release and the local build.
+- [x] Push `main`, then create and push `release` at that commit (no force) — the push is what runs the finished workflow.
+- [x] `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts.md` — after the run succeeds, append the workflow run URL — the ticket asks for that link.
+- [x] Confirm the six release assets and that the image build has no secret build-args — this is the check for the matrix; there is no local unit test for Actions.
 
 **Acceptance Criteria:**
 - Given the workflow run on `release` succeeds, when a judge opens Release `v0.1.0`, then all six files are attached under the required names and can be downloaded without building.
@@ -69,6 +69,11 @@ context: []
 - Given the Docker build in the workflow, when the image is inspected, then `MATUTINE_TOKEN` and `MATUTINE_GEMINI_KEY` are not build args or baked env.
 
 ## Implementation Notes
+
+- Publish job downloads the six build artifacts, renames each single file, and creates GitHub Release `v0.1.0` (not a draft).
+- The Android job passes `packages: platform-tools` because `android-actions/setup-android@v3` still tries to install the removed SDK `tools` package.
+- The publish job checks out the repo and passes `--repo` so `gh release create` can tag `v0.1.0` without discovering the repository from an empty workspace.
+- Publishing run: https://github.com/T0liver/Matutine/actions/runs/46149915755
 
 ## Spec Change Log
 

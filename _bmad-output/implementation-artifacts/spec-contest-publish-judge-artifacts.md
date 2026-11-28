@@ -22,3 +22,7 @@ Point the README judge path at the published release as well as the local debug 
 ## Acceptance criteria
 
 The GitHub Release exists, the six files are attached under those names, and a judge can download them without building. The workflow run is linked from the ticket notes.
+
+## Notes
+
+Workflow run: https://github.com/T0liver/Matutine/actions/runs/46149915755
