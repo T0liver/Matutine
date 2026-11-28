@@ -2,7 +2,7 @@
 
 Matutine is a morning newspaper for Android, Desktop, and the browser (Kotlin Multiplatform, Compose). **This README's judge path** gets you from a fresh clone to a visible front page in a few minutes — on a phone, on Desktop, and in a browser on your LAN. You do not need an account, an AI key, or to answer any interest questions.
 
-Release builds from GitHub Actions are Story 1.11; the steps below use a local debug build.
+Release [v0.1.0](https://github.com/T0liver/Matutine/releases/tag/v0.1.0) has installable downloads for each client and the server. The sections below also keep the local debug steps.
 
 ## Prerequisites
 
@@ -18,6 +18,14 @@ Release builds from GitHub Actions are Story 1.11; the steps below use a local d
 
 ## Judge path — Desktop
 
+Download an installer from Release [v0.1.0](https://github.com/T0liver/Matutine/releases/tag/v0.1.0):
+
+- Linux: [`matutine-linux-v0.1.0.deb`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-linux-v0.1.0.deb)
+- Windows: [`matutine-windows-v0.1.0.msi`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-windows-v0.1.0.msi)
+- macOS (unsigned, not notarized): [`matutine-macos-v0.1.0.dmg`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-macos-v0.1.0.dmg)
+
+Or build and run the local debug app:
+
 1. Clone the repository and `cd` into it.
 2. Run:
 
@@ -31,6 +39,8 @@ Release builds from GitHub Actions are Story 1.11; the steps below use a local d
 No login, API key, or Interests screen appears on this path.
 
 ## Judge path — Android
+
+Download [`matutine-android-v0.1.0.apk`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-v0.1.0.apk) and install it, or build a local debug app below. The Android App Bundle is [`matutine-android-bundle-v0.1.0.aab`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-bundle-v0.1.0.aab).
 
 ### Option A — Android Studio (recommended)
 
@@ -59,24 +69,29 @@ No login, API key, or Interests screen appears on this path.
 
 Use a home or office LAN. **Do not** expose the server to the public internet — no reverse proxy, port forwarding, or tunnel for the contest judge path.
 
-1. Clone the repository and `cd` into it (skip if you already did for Android or Desktop).
-2. From the repo root, build the server image (the first build runs Gradle inside Docker and can take several minutes):
+Download [`matutine-server-v0.1.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-server-v0.1.0.tar.gz) and load that image (this is `docker load`, not a registry pull):
 
-   ```bash
-   docker build -f server/Dockerfile -t matutine-server .
-   ```
+```bash
+docker load -i matutine-server-v0.1.0.tar.gz
+```
 
-3. Start the server on port 8080 and keep papers in a Docker volume:
+Or clone the repository, `cd` into it, and build the image locally (the first build runs Gradle inside Docker and can take several minutes):
 
-   ```bash
-   docker run --rm -p 8080:8080 -v matutine-data:/data matutine-server
-   ```
+```bash
+docker build -f server/Dockerfile -t matutine-server .
+```
 
-   With no `MATUTINE_TOKEN` set, the shared token is the literal `matutine-demo`.
+Start the server on port 8080 and keep papers in a Docker volume. Use the same command after either `docker load` or `docker build`:
 
-4. In a browser on the same machine, open `http://127.0.0.1:8080/`. From another device on the LAN, use `http://<this-host's-LAN-IP>:8080/` (plain `http` on the LAN is expected).
+```bash
+docker run --rm -p 8080:8080 -v matutine-data:/data matutine-server
+```
 
-5. The token gate is the first screen: enter `matutine-demo` and submit. After a valid token you should see today's **sample edition** — masthead **Matutine**, **SAMPLE EDITION**, briefing, ranked stories, calendar events, and tasks — the same content shape as on Android and Desktop.
+With no `MATUTINE_TOKEN` set, the shared token is the literal `matutine-demo`.
+
+In a browser on the same machine, open `http://127.0.0.1:8080/`. From another device on the LAN, use `http://<this-host's-LAN-IP>:8080/` (plain `http` on the LAN is expected).
+
+The token gate is the first screen: enter `matutine-demo` and submit. After a valid token you should see today's **sample edition** — masthead **Matutine**, **SAMPLE EDITION**, briefing, ranked stories, calendar events, and tasks — the same content shape as on Android and Desktop.
 
 A wrong token shows **That token doesn't match.** and keeps what you typed. No login, AI key, or Admin setup is required for this path.
 
@@ -88,7 +103,7 @@ The page shows **The sample edition didn't load.** with a retry control. Use **R
 
 - **iOS** is not a target for this entry.
 - **VPN, reverse-proxy, and public-internet exposure** for the server — keep it on your LAN for the judge path.
-- **Pulling a pre-published image from a registry** is release-workflow work; this path builds the image locally from `server/Dockerfile`.
+- **Pulling a pre-published image from a registry** is out of scope. Download `matutine-server-v0.1.0.tar.gz` and load it with `docker load`. Keep the server on your LAN.
 
 ---
 
