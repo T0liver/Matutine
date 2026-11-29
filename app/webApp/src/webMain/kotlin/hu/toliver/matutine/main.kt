@@ -114,9 +114,10 @@ fun ServerPaperApp(
                     onOpenSettings = {},
                     showNoTopicLine = !paper.isSample && adminTopics.isEmpty(),
                     onOpenInterests = {},
-                    onToggleTask = {},
-                    onAddTask = {},
+                    onToggleTask = paperModel::toggleTask,
+                    onAddTask = paperModel::addTask,
                     readOnly = true,
+                    tasksReadOnly = false,
                     onOpenAdmin = { screen = WebPaperScreen.Admin },
                     lightEdit = LightEditHooks(
                         saved = paperModel.lightEditSaved,

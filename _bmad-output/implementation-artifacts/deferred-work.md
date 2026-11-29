@@ -117,3 +117,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-3-9-set-more-than-one-feed-in-admin.md`
   summary: ServerAdminModel has no test for a save that starts before sources load or for two Remove clicks at once.
   evidence: `webApp` has no test source set. The load guard and the in-flight feed save are only in the model. A fake `apiGet`/`apiPut` would show that Done before a 200 or 404 does not PUT, and that a second save waits.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-3-10-check-and-add-a-task-on-the-web-paper.md`
+  summary: WebEditionModel has no test for a check, an add, a failed save, or a second save that waits.
+  evidence: `webApp` has no test source set. The task write and the one-at-a-time save live only in that model.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-3-10-check-and-add-a-task-on-the-web-paper.md`
+  summary: A wasm task save freezes the page until the server answers.
+  evidence: `apiPut` on wasm opens `XMLHttpRequest` with `async = false`. Light edit already used that call.

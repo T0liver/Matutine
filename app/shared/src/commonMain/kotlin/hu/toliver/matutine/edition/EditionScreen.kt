@@ -73,6 +73,7 @@ fun EditionScreen(
     onOpenExtra: (String) -> Unit = {},
     onOpenMorning: () -> Unit = {},
     readOnly: Boolean = false,
+    tasksReadOnly: Boolean = readOnly,
     onOpenAdmin: (() -> Unit)? = null,
     lightEdit: LightEditHooks? = null,
     modifier: Modifier = Modifier,
@@ -109,6 +110,7 @@ fun EditionScreen(
             onOpenExtra = onOpenExtra,
             onOpenMorning = onOpenMorning,
             readOnly = readOnly,
+            tasksReadOnly = tasksReadOnly,
             onOpenAdmin = onOpenAdmin,
             lightEdit = lightEdit,
             typography = typography,
@@ -248,6 +250,7 @@ private fun EditionContent(
     onOpenExtra: (String) -> Unit,
     onOpenMorning: () -> Unit,
     readOnly: Boolean,
+    tasksReadOnly: Boolean,
     onOpenAdmin: (() -> Unit)?,
     lightEdit: LightEditHooks?,
     typography: MatutineEditionTypography,
@@ -372,7 +375,7 @@ private fun EditionContent(
                     onAddTask = onAddTask,
                     calendarPermissionOff = calendarPermissionOff,
                     onOpenCalendarPermission = onOpenCalendarPermission,
-                    readOnly = readOnly,
+                    tasksReadOnly = tasksReadOnly,
                     lightEdit = lightEdit,
                     typography = typography,
                 )
@@ -386,7 +389,7 @@ private fun EditionContent(
                     taskSaved = taskSaved,
                     onToggleTask = onToggleTask,
                     onAddTask = onAddTask,
-                    readOnly = readOnly,
+                    tasksReadOnly = tasksReadOnly,
                     typography = typography,
                 )
             }
@@ -402,7 +405,7 @@ private fun WideEditionBody(
     onAddTask: (String) -> Unit,
     calendarPermissionOff: Boolean,
     onOpenCalendarPermission: () -> Unit,
-    readOnly: Boolean,
+    tasksReadOnly: Boolean,
     lightEdit: LightEditHooks?,
     typography: MatutineEditionTypography,
 ) {
@@ -433,7 +436,7 @@ private fun WideEditionBody(
                 taskSaved = taskSaved,
                 onToggleTask = onToggleTask,
                 onAddTask = onAddTask,
-                readOnly = readOnly,
+                tasksReadOnly = tasksReadOnly,
                 typography = typography,
             )
         }
@@ -725,7 +728,7 @@ private fun TaskBlock(
     taskSaved: Boolean,
     onToggleTask: (Int) -> Unit,
     onAddTask: (String) -> Unit,
-    readOnly: Boolean,
+    tasksReadOnly: Boolean,
     typography: MatutineEditionTypography,
 ) {
     var draft by remember { mutableStateOf("") }
@@ -739,11 +742,11 @@ private fun TaskBlock(
                     task,
                     typography,
                     onToggle = { onToggleTask(index) },
-                    readOnly = readOnly,
+                    readOnly = tasksReadOnly,
                 )
             }
         }
-        if (!readOnly) {
+        if (!tasksReadOnly) {
             TaskAddLine(
                 value = draft,
                 onValueChange = { draft = it },
