@@ -267,6 +267,64 @@ class ApplicationTest {
     }
 
     @Test
+    fun typewriterSaveIsWhatTheWebClientLoadsNext() = testApplication {
+        val root = Files.createTempDirectory("matutine-web-load").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        val day = todayLocalDate()
+        val morning = Edition(
+            id = "morning-${day.toDayKey()}",
+            revision = 4,
+            dayKey = day.toDayKey(),
+            role = EditionRole.morning,
+            mastheadName = "Matutine",
+            dateLine = "Kept date",
+            isSample = false,
+            briefing = "Kept by hand",
+            stories = emptyList(),
+            events = listOf(hu.toliver.matutine.edition.EditionEvent("Standup", "09:00")),
+            tasks = emptyList(),
+        )
+        store.saveMorningEdition(morning)
+        application {
+            installTestDocuments("matutine-demo", store)
+            module()
+        }
+
+        val desktopStore = CountingEditionStore()
+        val desktopLocal = CountingLocalRepository()
+        val transport = RecordingTransport(client)
+        val desktop = RemoteEditionRepository(
+            local = desktopLocal,
+            store = desktopStore,
+            link = ServerLink(baseUrl = "http://192.168.0.5:8080", token = "matutine-demo"),
+            transport = transport,
+            writesEditions = true,
+        )
+        val saved = desktop.updateMorningEdition(
+            morning.copy(briefing = "Typed on the desktop."),
+        ).getOrThrow()
+
+        val loaded = decodeEdition(
+            client.get("/editions/current") {
+                header("Authorization", "Bearer matutine-demo")
+            }.bodyAsText(),
+        )
+
+        assertEquals(saved, loaded)
+        assertEquals("Typed on the desktop.", loaded.briefing)
+        assertEquals(morning.id, loaded.id)
+        assertEquals(morning.revision + 1, loaded.revision)
+        assertNull(desktop.consumeLoadNotice())
+        assertFalse(loaded.sourceNotes.any { it.contains("server") || it.contains("device") })
+        assertEquals(0, desktopStore.morningWrites)
+        assertEquals(0, desktopStore.sourceWrites)
+        assertEquals(0, desktopStore.snapshotWrites)
+        assertEquals(listOf("PUT /editions/by-id"), transport.calls)
+        assertEquals(0, desktopLocal.generateCalls)
+        assertEquals(0, desktopLocal.extraCalls)
+    }
+
+    @Test
     fun putEdition_writesAnExtraWithoutReplacingTheMorning() = testApplication {
         val root = Files.createTempDirectory("matutine-extra-edit").toFile()
         val store = DataDirectoryStore(root.absolutePath)
