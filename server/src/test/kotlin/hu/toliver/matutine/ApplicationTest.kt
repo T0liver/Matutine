@@ -14,6 +14,11 @@ import hu.toliver.matutine.edition.GEMINI_GENERATE_URL
 import hu.toliver.matutine.edition.ReaderSettings
 import hu.toliver.matutine.edition.SourceList
 import hu.toliver.matutine.edition.StoryRank
+import hu.toliver.matutine.edition.EditionRepository
+import hu.toliver.matutine.edition.RemoteEditionRepository
+import hu.toliver.matutine.edition.RemoteEditionTransport
+import hu.toliver.matutine.edition.RemoteHttpResult
+import hu.toliver.matutine.edition.ServerLink
 import hu.toliver.matutine.edition.decodeEdition
 import hu.toliver.matutine.edition.decodeEditionList
 import hu.toliver.matutine.edition.decodeSourceList
@@ -22,16 +27,19 @@ import hu.toliver.matutine.edition.decodeReaderSettings
 import hu.toliver.matutine.edition.parseNotificationTime
 import hu.toliver.matutine.edition.todayLocalDate
 import hu.toliver.matutine.edition.toDayKey
+import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
+import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import hu.toliver.matutine.edition.DEFAULT_AI_PROVIDER
 import hu.toliver.matutine.edition.ServerProcessConfig
 import hu.toliver.matutine.edition.encodeServerProcessConfig
 import hu.toliver.matutine.edition.encodeSourceList
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import java.io.File
@@ -196,6 +204,66 @@ class ApplicationTest {
             }.bodyAsText(),
         )
         assertEquals("Daily sync", reloaded.events.first().title)
+    }
+
+    @Test
+    fun webSavedLineIsWhatThePhoneRemoteRepositoryReturns() = testApplication {
+        val root = Files.createTempDirectory("matutine-phone-load").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        val day = todayLocalDate()
+        val morning = Edition(
+            id = "morning-${day.toDayKey()}",
+            revision = 4,
+            dayKey = day.toDayKey(),
+            role = EditionRole.morning,
+            mastheadName = "Matutine",
+            dateLine = "Kept date",
+            isSample = false,
+            briefing = "Kept by hand",
+            stories = emptyList(),
+            events = listOf(hu.toliver.matutine.edition.EditionEvent("Standup", "09:00")),
+            tasks = emptyList(),
+        )
+        store.saveMorningEdition(morning)
+        application {
+            installTestDocuments("matutine-demo", store)
+            module()
+        }
+        val edited = morning.copy(
+            events = listOf(hu.toliver.matutine.edition.EditionEvent("Daily sync", "09:00")),
+        )
+        val saved = client.put("/editions/by-id") {
+            header("Authorization", "Bearer matutine-demo")
+            setBody(encodeEdition(edited))
+        }
+        assertEquals(HttpStatusCode.OK, saved.status)
+        val savedEdition = decodeEdition(saved.bodyAsText())
+
+        val phoneStore = CountingEditionStore()
+        val phoneLocal = CountingLocalRepository()
+        val transport = RecordingTransport(client)
+        val phone = RemoteEditionRepository(
+            local = phoneLocal,
+            store = phoneStore,
+            link = ServerLink(baseUrl = "http://192.168.0.5:8080", token = "matutine-demo"),
+            transport = transport,
+            writesEditions = false,
+        )
+
+        val loaded = phone.loadCurrentMorningEdition().getOrThrow()
+
+        assertEquals(savedEdition, loaded)
+        assertEquals("Daily sync", loaded.events.first().title)
+        assertEquals(morning.id, loaded.id)
+        assertNull(phone.consumeLoadNotice())
+        assertFalse(loaded.sourceNotes.any { it.contains("server") || it.contains("device") })
+        assertEquals(0, phoneStore.morningWrites)
+        assertEquals(0, phoneStore.sourceWrites)
+        assertEquals(0, phoneStore.snapshotWrites)
+        assertEquals(listOf("GET /editions/current"), transport.calls)
+        assertEquals(0, phoneLocal.generateCalls)
+        assertEquals(0, phoneLocal.extraCalls)
+        assertEquals("", phone.savedGeminiKey())
     }
 
     @Test
@@ -841,4 +909,91 @@ private class TouchingStore : EditionStore {
     override fun readProcessConfig(): hu.toliver.matutine.edition.ServerProcessConfig? = null
 
     override fun writeProcessConfig(config: hu.toliver.matutine.edition.ServerProcessConfig) = touch()
+}
+
+private class RecordingTransport(
+    private val client: HttpClient,
+) : RemoteEditionTransport {
+    val calls = mutableListOf<String>()
+
+    override suspend fun exchange(method: String, path: String, token: String, body: String?): RemoteHttpResult {
+        calls += "$method $path"
+        val response = client.request(path) {
+            this.method = HttpMethod.parse(method)
+            header("Authorization", "Bearer $token")
+            if (body != null) setBody(body)
+        }
+        return RemoteHttpResult(response.status.value, response.bodyAsText())
+    }
+}
+
+private class CountingEditionStore : EditionStore {
+    var morningWrites = 0
+    var sourceWrites = 0
+    var snapshotWrites = 0
+
+    override fun readSourceList(): SourceList? = null
+    override fun writeSourceList(sourceList: SourceList) {
+        sourceWrites += 1
+    }
+    override fun readSettings(): ReaderSettings? = null
+    override fun writeSettings(settings: ReaderSettings) = Unit
+    override fun loadMorningEdition(dayKey: String): Edition? = null
+    override fun saveMorningEdition(edition: Edition) {
+        morningWrites += 1
+    }
+    override fun loadExtras(dayKey: String): List<Edition> = emptyList()
+    override fun saveExtra(edition: Edition) = Unit
+    override fun readCalendarSnapshot(): CalendarSnapshot? = null
+    override fun writeCalendarSnapshot(snapshot: CalendarSnapshot) {
+        snapshotWrites += 1
+    }
+    override fun readCalDavAccount(): CalDavAccount? = null
+    override fun writeCalDavAccount(account: CalDavAccount) = Unit
+    override fun readProcessConfig(): ServerProcessConfig? = null
+    override fun writeProcessConfig(config: ServerProcessConfig) = Unit
+}
+
+private class CountingLocalRepository : EditionRepository {
+    var generateCalls = 0
+    var extraCalls = 0
+
+    override suspend fun loadCurrentMorningEdition(): Result<Edition> =
+        Result.failure(IllegalStateException("local load is not used"))
+
+    override suspend fun retrySample(): Result<Edition> =
+        Result.failure(IllegalStateException("no sample"))
+
+    override fun savedFeedUrls(): List<String> = emptyList()
+    override suspend fun saveFeedUrl(url: String): Result<Unit> = Result.success(Unit)
+    override fun savedCalendarUrls(): List<String> = emptyList()
+    override suspend fun saveCalendarUrl(url: String): Result<Unit> = Result.success(Unit)
+    override fun savedCalDavAccount(): CalDavAccount? = null
+    override suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit> =
+        Result.success(Unit)
+    override fun savedTopics(): List<String> = emptyList()
+    override fun saveTopics(topics: List<String>) = Unit
+    override fun savedNotificationTime(): String = DEFAULT_NOTIFICATION_TIME
+    override fun saveNotificationTime(time: String): Result<Unit> = Result.success(Unit)
+    override fun savedNotificationBody(): String = ""
+    override fun saveNotificationBody(body: String): Result<Unit> = Result.success(Unit)
+    override fun savedEditionTheme(): String = ""
+    override fun saveEditionTheme(themeId: String): Result<Unit> = Result.success(Unit)
+    override fun savedEditionLayout(): String = ""
+    override fun saveEditionLayout(layoutId: String): Result<Unit> = Result.success(Unit)
+    override fun savedGeminiKey(): String = ""
+    override fun saveGeminiKey(key: String): Result<Unit> = Result.success(Unit)
+    override suspend fun generateToday(): Result<Edition> {
+        generateCalls += 1
+        return Result.failure(IllegalStateException("local generate"))
+    }
+    override suspend fun newEditionNow(): Result<Edition> {
+        extraCalls += 1
+        return Result.failure(IllegalStateException("local extra"))
+    }
+    override suspend fun loadSameDayExtras(): List<Edition> = emptyList()
+    override suspend fun updateMorningEdition(edition: Edition): Result<Edition> =
+        Result.failure(IllegalStateException("local edit"))
+    override suspend fun updateExtra(edition: Edition): Result<Edition> =
+        Result.failure(IllegalStateException("local edit"))
 }
