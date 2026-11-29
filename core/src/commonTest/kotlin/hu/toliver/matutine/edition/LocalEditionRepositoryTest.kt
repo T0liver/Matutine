@@ -270,6 +270,83 @@ class LocalEditionRepositoryTest {
     }
 
     @Test
+    fun saveFeedUrls_keepsEveryUrlTheCalendarAndSkipsTheSampleWhenEmpty() = runTest {
+        val account = CalDavAccount(url = "https://cal.example/dav", username = "o", password = "secret")
+        var generatedSample = false
+        val store = FakeStore(
+            sourceList = SourceList(
+                id = "sources",
+                revision = 4,
+                feeds = listOf("https://example.com/old.xml"),
+                calendars = listOf("https://example.com/cal.ics"),
+            ),
+            calDavAccount = account,
+        )
+        val reads = mutableListOf<String>()
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            generateSample = {
+                generatedSample = true
+                error("sample")
+            },
+            readFeed = { url ->
+                reads += url
+                when {
+                    url.endsWith("atom.xml") -> PERSONAL_ATOM
+                    url.contains("bad") -> NOT_A_FEED
+                    url.endsWith("old.xml") -> error("refetched")
+                    else -> PERSONAL_RSS
+                }
+            },
+        )
+
+        repo.saveFeedUrls(
+            listOf("https://example.com/old.xml", "  https://example.com/rss.xml  ", ""),
+        ).getOrThrow()
+
+        val added = requireNotNull(store.readSourceList())
+        assertEquals(listOf("https://example.com/old.xml", "https://example.com/rss.xml"), added.feeds)
+        assertEquals(listOf("https://example.com/cal.ics"), added.calendars)
+        assertEquals(account, store.readCalDavAccount())
+        assertEquals(listOf("https://example.com/rss.xml"), reads)
+
+        val bad = repo.saveFeedUrls(
+            listOf("https://example.com/old.xml", "https://example.com/rss.xml", "https://example.com/bad.xml"),
+        )
+        assertTrue(bad.isFailure)
+        assertEquals(FEED_DIDNT_LOAD, bad.exceptionOrNull()?.message)
+        assertEquals(added.feeds, store.readSourceList()?.feeds)
+        assertEquals(account, store.readCalDavAccount())
+
+        repo.saveFeedUrls(emptyList()).getOrThrow()
+        assertEquals(emptyList(), store.readSourceList()?.feeds)
+        assertEquals(listOf("https://example.com/cal.ics"), store.readSourceList()?.calendars)
+        val load = repo.loadCurrentMorningEdition()
+        assertTrue(load.isFailure)
+        assertEquals(MORNING_EDITION_NOT_READY, load.exceptionOrNull()?.message)
+        assertFalse(generatedSample)
+
+        val absent = FakeStore()
+        LocalEditionRepository(absent, today = { sampleDay }).saveFeedUrls(emptyList()).getOrThrow()
+        assertNull(absent.readSourceList())
+
+        repo.saveFeedUrls(
+            listOf("https://example.com/rss.xml", "https://example.com/atom.xml"),
+        ).getOrThrow()
+        val edition = repo.generateToday().getOrThrow()
+        assertEquals(
+            listOf("Markets open higher", "Port reopens", "Atom lead"),
+            edition.stories.map { it.headline },
+        )
+        assertFalse(edition.isSample)
+        assertEquals(
+            listOf("https://example.com/rss.xml", "https://example.com/atom.xml"),
+            store.readSourceList()?.feeds,
+        )
+    }
+
+    @Test
     fun badDocumentOrFailedRead_keepsThePreviousUrlAndThePaper() = runTest {
         val morning = SampleGenerator.forDay(sampleDay)
         val store = FakeStore(

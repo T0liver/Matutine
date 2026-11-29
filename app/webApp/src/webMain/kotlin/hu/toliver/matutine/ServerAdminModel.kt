@@ -24,7 +24,7 @@ import hu.toliver.matutine.edition.encodeSourceList
 class ServerAdminModel(
   val bearerToken: String,
 ) {
-    var feedUrl by mutableStateOf("")
+    var feedUrls by mutableStateOf<List<String>>(listOf(""))
         private set
     var feedFieldError by mutableStateOf<String?>(null)
         private set
@@ -57,7 +57,9 @@ class ServerAdminModel(
     var generating by mutableStateOf(false)
         private set
 
-    private var feedBaseline = ""
+    private var feedBaseline = emptyList<String>()
+    private var sourcesLoaded = false
+    private var savingFeeds = false
     private var calendarBaseline = ""
     private var calDavUrlBaseline = ""
     private var calDavUsernameBaseline = ""
@@ -72,13 +74,15 @@ class ServerAdminModel(
         val sources = apiGet("/sources", bearerToken)
         if (sources.status == 200) {
             val list = decodeSourceList(sources.body)
-            feedBaseline = list.feeds.firstOrNull().orEmpty()
+            feedBaseline = nonBlank(list.feeds)
             calendarBaseline = list.calendars.firstOrNull().orEmpty()
-        } else {
-            feedBaseline = ""
+            sourcesLoaded = true
+        } else if (sources.status == 404) {
+            feedBaseline = emptyList()
             calendarBaseline = ""
+            sourcesLoaded = true
         }
-        feedUrl = feedBaseline
+        feedUrls = rowsFor(feedBaseline)
         calendarUrl = calendarBaseline
         val calDav = apiGet("/caldav", bearerToken)
         if (calDav.status == 200) {
@@ -100,9 +104,15 @@ class ServerAdminModel(
         }
     }
 
-    fun updateFeedUrl(value: String) {
-        if (value != feedUrl) feedFieldError = null
-        feedUrl = value
+    fun updateFeedUrl(index: Int, value: String) {
+        val rows = feedUrls
+        if (index !in rows.indices) return
+        if (rows[index] != value) feedFieldError = null
+        feedUrls = rows.toMutableList().also { it[index] = value }
+    }
+
+    fun addFeed() {
+        feedUrls = feedUrls + ""
     }
 
     fun updateCalendarUrl(value: String) {
@@ -143,22 +153,25 @@ class ServerAdminModel(
     }
 
     suspend fun saveFeed() {
-        val typed = feedUrl.trim()
-        val body = encodeSourceList(SourceList(feeds = listOf(typed)))
-        val response = apiPut("/sources", bearerToken, body)
-        if (response.status == 200) {
-            feedBaseline = typed
-            feedUrl = feedBaseline
-            feedFieldError = null
-        } else if (feedUrl == typed) {
-            feedFieldError = if (response.body.contains(FEED_DIDNT_LOAD)) FEED_DIDNT_LOAD else FEED_DIDNT_LOAD
+        persistFeeds(nonBlank(feedUrls))
+    }
+
+    suspend fun removeFeed(index: Int) {
+        if (index !in feedUrls.indices) return
+        val next = feedUrls.toMutableList().also { it.removeAt(index) }
+        val remaining = nonBlank(next)
+        if (remaining == feedBaseline) {
+            feedUrls = if (next.isEmpty()) listOf("") else next
+            return
         }
+        val typed = feedUrls
+        if (!persistFeeds(remaining)) feedUrls = typed
     }
 
     suspend fun saveCalendar() {
+        if (!sourcesLoaded || savingFeeds) return
         val typed = calendarUrl.trim()
-        val feeds = feedBaseline.takeIf { it.isNotEmpty() }?.let { listOf(it) }.orEmpty()
-        val existing = SourceList(feeds = feeds, calendars = listOf(typed))
+        val existing = SourceList(feeds = feedBaseline, calendars = listOf(typed))
         val response = apiPut("/sources", bearerToken, encodeSourceList(existing))
         if (response.status == 200) {
             calendarBaseline = typed
@@ -255,7 +268,7 @@ class ServerAdminModel(
     suspend fun generateEdition(): Edition? {
         generating = true
         return try {
-            if (feedUrl.trim() != feedBaseline) saveFeed()
+            if (nonBlank(feedUrls) != feedBaseline) saveFeed()
             if (calendarUrl.trim() != calendarBaseline) saveCalendar()
             if (calDavDirty()) saveCalDav()
             val response = apiPost("/editions/morning/regenerate", bearerToken)
@@ -264,6 +277,31 @@ class ServerAdminModel(
             generating = false
         }
     }
+
+    private suspend fun persistFeeds(feeds: List<String>): Boolean {
+        if (!sourcesLoaded || savingFeeds) return false
+        savingFeeds = true
+        try {
+            val response = apiPut("/sources", bearerToken, encodeSourceList(SourceList(feeds = feeds)))
+            if (response.status == 200) {
+                val saved = nonBlank(decodeSourceList(response.body).feeds)
+                feedBaseline = saved
+                feedUrls = rowsFor(saved)
+                feedFieldError = null
+                return true
+            }
+            feedFieldError = FEED_DIDNT_LOAD
+            return false
+        } finally {
+            savingFeeds = false
+        }
+    }
+
+    private fun nonBlank(urls: List<String>): List<String> =
+        urls.map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun rowsFor(feeds: List<String>): List<String> =
+        feeds.ifEmpty { listOf("") }
 
     private fun calDavDirty(): Boolean =
         calDavUrl.trim() != calDavUrlBaseline ||

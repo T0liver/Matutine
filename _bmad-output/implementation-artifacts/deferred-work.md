@@ -109,3 +109,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-contest-publish-judge-artifacts-2.md`
   summary: A failed clobber upload could remove the six files and skip the name check.
   evidence: The script exits on upload failure before the name check. The second publish run succeeded and the six names are still attached. Severity if true: high. Unverified.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-3-9-set-more-than-one-feed-in-admin.md`
+  summary: Generate still requests a morning edition after a feed URL fails to load.
+  evidence: `generateEdition` already ignored the result of `saveFeed` when Admin had one feed field. A failed save leaves the stored list unchanged, then the regenerate call still runs.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-3-9-set-more-than-one-feed-in-admin.md`
+  summary: ServerAdminModel has no test for a save that starts before sources load or for two Remove clicks at once.
+  evidence: `webApp` has no test source set. The load guard and the in-flight feed save are only in the model. A fake `apiGet`/`apiPut` would show that Done before a 200 or 404 does not PUT, and that a second save waits.

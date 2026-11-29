@@ -1,5 +1,6 @@
 package hu.toliver.matutine
 
+import hu.toliver.matutine.edition.CalDavAccount
 import hu.toliver.matutine.edition.CalendarSnapshot
 import hu.toliver.matutine.edition.DEFAULT_NOTIFICATION_TIME
 import hu.toliver.matutine.edition.Edition
@@ -8,12 +9,14 @@ import hu.toliver.matutine.edition.EditionStore
 import hu.toliver.matutine.edition.EditionStory
 import hu.toliver.matutine.edition.EditionTranscript
 import hu.toliver.matutine.edition.FEED_DIDNT_LOAD
+import hu.toliver.matutine.edition.MORNING_EDITION_NOT_READY
 import hu.toliver.matutine.edition.GEMINI_GENERATE_URL
 import hu.toliver.matutine.edition.ReaderSettings
 import hu.toliver.matutine.edition.SourceList
 import hu.toliver.matutine.edition.StoryRank
 import hu.toliver.matutine.edition.decodeEdition
 import hu.toliver.matutine.edition.decodeEditionList
+import hu.toliver.matutine.edition.decodeSourceList
 import hu.toliver.matutine.edition.encodeEdition
 import hu.toliver.matutine.edition.decodeReaderSettings
 import hu.toliver.matutine.edition.parseNotificationTime
@@ -508,6 +511,130 @@ class ApplicationTest {
         }
         assertEquals(HttpStatusCode.OK, response.status)
         assertTrue(root.resolve("sources.json").exists())
+    }
+
+    @Test
+    fun putSources_keepsEveryFeedTheCalendarAndTheCalDavAccount() = testApplication {
+        val root = Files.createTempDirectory("matutine-two-feeds").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(
+            SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/old.xml"),
+                calendars = listOf("https://example.com/cal.ics"),
+            ),
+        )
+        store.writeCalDavAccount(CalDavAccount("https://cal.example/dav", "o", "secret"))
+        val caldavBefore = root.resolve("caldav.json").readText()
+        application {
+            installTestDocuments("matutine-demo", store)
+            installServerClock(
+                zone = TimeZone.UTC,
+                generationTime = "07:00",
+                clock = { BEFORE },
+                readFeed = { url ->
+                    if (url.endsWith("old.xml")) error("refetched")
+                    PERSONAL_RSS
+                },
+            )
+            module()
+        }
+        val response = client.put("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                encodeSourceList(
+                    SourceList(
+                        feeds = listOf("https://example.com/old.xml", "https://example.com/rss.xml", "  "),
+                    ),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val list = decodeSourceList(response.bodyAsText())
+        assertEquals(listOf("https://example.com/old.xml", "https://example.com/rss.xml"), list.feeds)
+        assertEquals(listOf("https://example.com/cal.ics"), list.calendars)
+        assertEquals(caldavBefore, root.resolve("caldav.json").readText())
+    }
+
+    @Test
+    fun putSources_badSecondFeedKeepsTheSavedList() = testApplication {
+        val root = Files.createTempDirectory("matutine-bad-second").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(
+            SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/old.xml"),
+                calendars = listOf("https://example.com/cal.ics"),
+            ),
+        )
+        store.writeCalDavAccount(CalDavAccount("https://cal.example/dav", "o", "secret"))
+        val sourcesBefore = root.resolve("sources.json").readText()
+        val caldavBefore = root.resolve("caldav.json").readText()
+        application {
+            installTestDocuments("matutine-demo", store)
+            installServerClock(
+                zone = TimeZone.UTC,
+                generationTime = "07:00",
+                clock = { BEFORE },
+                readFeed = { url ->
+                    if (url.contains("bad")) "<html></html>" else error("refetched")
+                },
+            )
+            module()
+        }
+        val response = client.put("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                encodeSourceList(
+                    SourceList(feeds = listOf("https://example.com/old.xml", "https://example.com/bad.xml")),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertEquals(FEED_DIDNT_LOAD, response.bodyAsText())
+        assertEquals(sourcesBefore, root.resolve("sources.json").readText())
+        assertEquals(caldavBefore, root.resolve("caldav.json").readText())
+    }
+
+    @Test
+    fun putSources_emptyFeedsStayEmptyAndDoNotSample() = testApplication {
+        val root = Files.createTempDirectory("matutine-empty-feeds").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(
+            SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/old.xml"),
+                calendars = listOf("https://example.com/cal.ics"),
+            ),
+        )
+        store.writeCalDavAccount(CalDavAccount("https://cal.example/dav", "o", "secret"))
+        val caldavBefore = root.resolve("caldav.json").readText()
+        application {
+            installTestDocuments("matutine-demo", store)
+            module()
+        }
+        val response = client.put("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(encodeSourceList(SourceList(feeds = emptyList())))
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val list = decodeSourceList(response.bodyAsText())
+        assertEquals(emptyList(), list.feeds)
+        assertEquals(listOf("https://example.com/cal.ics"), list.calendars)
+        val current = client.get("/editions/current") {
+            header("Authorization", "Bearer matutine-demo")
+        }
+        assertEquals(HttpStatusCode.NotFound, current.status)
+        assertEquals(MORNING_EDITION_NOT_READY, current.bodyAsText())
+        assertFalse(root.resolve("editions").exists())
+        assertEquals(caldavBefore, root.resolve("caldav.json").readText())
+        assertEquals(emptyList(), store.readSourceList()?.feeds)
     }
 
     @Test

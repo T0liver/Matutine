@@ -170,6 +170,40 @@ class LocalEditionRepository(
         )
     }
 
+    /**
+     * Replaces the feed list and leaves calendars and the CalDAV account alone.
+     * URLs already stored are not fetched again. An empty list is written only when a
+     * source-list document already exists, so a blank save does not create one.
+     */
+    suspend fun saveFeedUrls(urls: List<String>): Result<Unit> = runCatching {
+        val trimmed = urls.map { it.trim() }.filter { it.isNotEmpty() }
+        val current = store.readSourceList()
+        if (current == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (current.feeds == trimmed) {
+            return@runCatching
+        }
+        val stored = current ?: SourceList()
+        val known = stored.feeds.toSet()
+        for (url in trimmed) {
+            if (url in known) continue
+            val document = readDocument(url)
+            try {
+                parseFeedDocument(document)
+            } catch (error: Throwable) {
+                rethrowCancellation(error)
+                error(FEED_DIDNT_LOAD)
+            }
+        }
+        store.writeSourceList(
+            stored.copy(
+                id = stored.id.ifBlank { "sources" },
+                revision = stored.revision + 1,
+                feeds = trimmed,
+            ),
+        )
+    }
+
     override suspend fun saveCalendarUrl(url: String): Result<Unit> = runCatching {
         val trimmed = url.trim()
         if (trimmed.isEmpty() || calendarUrlSendsPassword(trimmed)) error(CALENDAR_LINK_DIDNT_OPEN)

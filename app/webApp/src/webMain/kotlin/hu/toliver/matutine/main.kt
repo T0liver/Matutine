@@ -127,10 +127,12 @@ fun ServerPaperApp(
                     ),
                 )
                 WebPaperScreen.Admin -> AdminScreen(
-                    feedUrl = admin.feedUrl,
+                    feedUrls = admin.feedUrls,
                     onFeedUrlChange = admin::updateFeedUrl,
                     feedError = admin.feedFieldError,
                     onSaveFeed = { scope.launch { admin.saveFeed() } },
+                    onAddFeed = admin::addFeed,
+                    onRemoveFeed = { index -> scope.launch { admin.removeFeed(index) } },
                     calendarUrl = admin.calendarUrl,
                     onCalendarUrlChange = admin::updateCalendarUrl,
                     calendarError = admin.calendarFieldError,

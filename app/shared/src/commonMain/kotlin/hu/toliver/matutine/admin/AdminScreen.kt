@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,10 +39,12 @@ import hu.toliver.matutine.theme.NewsprintColors
 
 @Composable
 fun AdminScreen(
-    feedUrl: String,
-    onFeedUrlChange: (String) -> Unit,
+    feedUrls: List<String>,
+    onFeedUrlChange: (Int, String) -> Unit,
     feedError: String?,
     onSaveFeed: () -> Unit,
+    onAddFeed: () -> Unit,
+    onRemoveFeed: (Int) -> Unit,
     calendarUrl: String,
     onCalendarUrlChange: (String) -> Unit,
     calendarError: String?,
@@ -86,7 +89,7 @@ fun AdminScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(text = "Admin", style = typography.story.copy(color = NewsprintColors.ink))
-        labeledField("Feed", feedUrl, onFeedUrlChange, feedError, KeyboardType.Uri, ImeAction.Done, onSaveFeed, controlHeight)
+        feedList(feedUrls, onFeedUrlChange, feedError, onSaveFeed, onAddFeed, onRemoveFeed, controlHeight)
         labeledField(
             "Calendar",
             calendarUrl,
@@ -206,6 +209,72 @@ fun AdminScreen(
             shape = RoundedCornerShape(4.dp),
         ) {
             Text(text = "Return to the edition", style = typography.body.copy(color = NewsprintColors.ink))
+        }
+    }
+}
+
+@Composable
+private fun feedList(
+    feedUrls: List<String>,
+    onFeedUrlChange: (Int, String) -> Unit,
+    feedError: String?,
+    onSaveFeed: () -> Unit,
+    onAddFeed: () -> Unit,
+    onRemoveFeed: (Int) -> Unit,
+    controlHeight: androidx.compose.ui.unit.Dp,
+) {
+    val typography = LocalMatutineEditionTypography.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(text = "Feed", style = typography.body.copy(color = NewsprintColors.ink))
+        feedUrls.forEachIndexed { index, url ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    adminField(
+                        url,
+                        { onFeedUrlChange(index, it) },
+                        feedError != null,
+                        KeyboardType.Uri,
+                        ImeAction.Done,
+                        onSaveFeed,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onRemoveFeed(index) },
+                    modifier = Modifier.heightIn(min = controlHeight),
+                    border = BorderStroke(1.dp, NewsprintColors.ink),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = NewsprintColors.paper,
+                        contentColor = NewsprintColors.ink,
+                    ),
+                    shape = RoundedCornerShape(4.dp),
+                ) {
+                    Text(text = "Remove", style = typography.body.copy(color = NewsprintColors.ink))
+                }
+            }
+        }
+        if (feedError != null) {
+            Text(text = feedError, style = typography.body.copy(color = NewsprintColors.error))
+        }
+        OutlinedButton(
+            onClick = onAddFeed,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = controlHeight),
+            border = BorderStroke(1.dp, NewsprintColors.ink),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = NewsprintColors.paper,
+                contentColor = NewsprintColors.ink,
+            ),
+            shape = RoundedCornerShape(4.dp),
+        ) {
+            Text(text = "Add another", style = typography.body.copy(color = NewsprintColors.ink))
         }
     }
 }

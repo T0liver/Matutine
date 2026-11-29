@@ -78,16 +78,14 @@ internal fun Route.configureMatutineApi(runtime: ServerRuntime) {
         put {
             if (!authorize(call, runtime)) return@put
             val body = decodeSourceList(call.receiveText())
-            val feed = body.feeds.firstOrNull()?.trim().orEmpty()
-            val calendar = body.calendars.firstOrNull()?.trim().orEmpty()
             val repository = runtime.repository()
-            if (feed.isNotEmpty()) {
-                val saved = repository.saveFeedUrl(feed)
-                if (saved.isFailure) {
-                    call.respondText(saved.exceptionOrNull()?.message ?: FEED_DIDNT_LOAD, status = HttpStatusCode.BadRequest)
-                    return@put
-                }
+            val feeds = body.feeds.map { it.trim() }.filter { it.isNotEmpty() }
+            val savedFeeds = repository.saveFeedUrls(feeds)
+            if (savedFeeds.isFailure) {
+                call.respondText(savedFeeds.exceptionOrNull()?.message ?: FEED_DIDNT_LOAD, status = HttpStatusCode.BadRequest)
+                return@put
             }
+            val calendar = body.calendars.firstOrNull()?.trim().orEmpty()
             if (calendar.isNotEmpty()) {
                 val saved = repository.saveCalendarUrl(calendar)
                 if (saved.isFailure) {
