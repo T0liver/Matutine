@@ -700,7 +700,7 @@ So that the opening is written, and the paper still exists when I have not.
 
 O runs the Docker server on the LAN, configures it in Admin, and reads and lightly edits that same edition in the browser and on the phone. Local papers are not uploaded when the server is chosen.
 
-Depends on Epic 1 and Epic 2. The edit-survives-regenerate rule from Story 2.6 still applies to editions the server owns.
+Depends on Epic 1 and Epic 2. The edit-survives-regenerate rule from Story 2.6 still applies to editions the server owns. Stories 3.9 through 3.12 close leftovers from Stories 3.3 through 3.6.
 
 ### Story 3.1: Open the server's paper in the browser
 
@@ -921,3 +921,109 @@ So that Milestone B has the same release source as the clients.
 - Covers: FR20 (image as the shipped server), FR22 (Milestone B artifact), AD-14.
 - May touch: `:server` Dockerfile, `.github/workflows`.
 - Do not: add a second server process. Do not add platforms or data sources.
+
+### Story 3.9: Set more than one feed in Admin
+
+As O,
+I want Admin to keep more than one feed,
+So that the morning edition can read every source I saved.
+
+**Acceptance Criteria:**
+
+**Given** a valid token and one saved feed
+**When** O adds a second feed URL and it loads
+**Then** both URLs stay in the source list
+**And** the ICS URL and the CalDAV account stay
+**Given** a feed URL that does not load
+**When** O saves it
+**Then** the page says "That feed didn't load."
+**And** the previous saved list stays
+**When** O removes one saved feed
+**Then** the other feeds remain
+**And** the generator reads every remaining feed
+**And** an empty feed list is still a real configuration and does not fall back to the sample
+
+**Agent notes:**
+
+- Follow-up to Story 3.3. Covers: FR21 (feed URLs), FR7.
+- The generator already reads every URL in the source list. Admin and `PUT /sources` currently keep only the first URL.
+- May touch: `:app:webApp` Admin, `:server` sources route.
+- Do not: add a Settings screen. Do not change phone or desktop source fields. Do not add Todoist.
+
+### Story 3.10: Check and add a task on the web paper
+
+As O,
+I want to check a task and add another on the web paper,
+So that the server edition's task list changes without the typewriter.
+
+**Acceptance Criteria:**
+
+**Given** the web Edition is open with a valid token
+**When** O checks a task
+**Then** the task stays in ink with a single strike and the edition is saved
+**When** O reloads
+**Then** that completion is still on the edition
+**When** O adds a task from the add line
+**Then** the task appears, and a reload still shows it
+**Given** no tasks exist
+**When** the block is shown
+**Then** it says "No tasks yet." and the add line remains
+**And** a failed save says "Couldn't save. Your text is still here."
+**And** while a save is in flight there is no modal, and the last confirmed line remains "Saved." until the next success
+**And** the web client still has no Settings screen
+
+**Agent notes:**
+
+- Follow-up to Story 3.4. Covers: FR9 on the web edition, FR16, UX-DR6, UX-DR16.
+- The web paper passes `readOnly = true` and empty task callbacks. Enabling the checkbox and the add line must not reveal Settings.
+- May touch: `:app:webApp` edition, `:app:shared` task block, `:server` edition write.
+- Do not: add the desktop typewriter. Do not add Todoist or CalDAV `VTODO`. Do not add a conflict UI.
+
+### Story 3.11: Show a web edit on the phone
+
+As O,
+I want a line I saved in the browser to be on the phone the next time it loads,
+So that the phone and the browser are the same morning edition.
+
+**Acceptance Criteria:**
+
+**Given** Android has the server base URL and token, and the web client has saved a changed line on today's edition
+**When** the phone next loads successfully
+**Then** that line is on the phone
+**And** the phone did not upload its local editions, source list, or calendar snapshot
+**And** the phone did not insert a morning edition
+**And** the Edition does not say whether the paper came from the device or the server
+**Given** the phone cannot reach the server
+**When** the Edition opens
+**Then** it still shows the last stored edition and "Couldn't reach the server. Showing the copy on this device."
+
+**Agent notes:**
+
+- Follow-up to Story 3.5. Covers: FR18, the Story 3.4 line on the next phone load.
+- The server write and the phone read are each tested alone. This story joins them: the test writes through the edition save the web client uses and reads through the remote repository the phone uses.
+- May touch: tests in `:server` and `:core`. Change product code only if that joined read does not return the saved line.
+- Do not: start the emulator. Do not upload local documents. Do not put the AI key on the phone.
+
+### Story 3.12: Show a desktop edit in the browser
+
+As O,
+I want a typewriter save from Desktop to show the next time I open the web paper,
+So that the desktop and the browser are the same morning edition.
+
+**Acceptance Criteria:**
+
+**Given** Desktop has the server base URL and token, and today's morning edition already exists on the server
+**When** O saves a change from the typewriter
+**Then** that save writes the server edition
+**When** the web client next loads that edition
+**Then** the change is shown
+**And** Desktop did not upload its local editions or source list
+**And** Desktop did not insert a morning edition
+**And** the Edition does not say whether the paper came from the device or the server
+
+**Agent notes:**
+
+- Follow-up to Story 3.6. Covers: FR15 against a remote edition, FR18.
+- The typewriter save and the web load are each tested alone. This story joins them.
+- May touch: tests in `:server`, `:core`, and the web edition load. Change product code only if the web load does not show the typewriter save.
+- Do not: add a Desktop morning notification. Do not redesign the README. Do not upload pre-server editions.

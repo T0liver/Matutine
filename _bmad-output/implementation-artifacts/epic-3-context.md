@@ -16,6 +16,10 @@ O runs one Docker server on the LAN and reads that same morning edition in the b
 - Story 3.6: Read the server edition on Desktop
 - Story 3.7: Document the server judge path
 - Story 3.8: Publish the Docker image
+- Story 3.9: Set more than one feed in Admin
+- Story 3.10: Check and add a task on the web paper
+- Story 3.11: Show a web edit on the phone
+- Story 3.12: Show a desktop edit in the browser
 
 ## Requirements & Constraints
 
