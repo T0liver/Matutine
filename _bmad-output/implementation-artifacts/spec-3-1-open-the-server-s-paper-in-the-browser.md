@@ -2,7 +2,7 @@
 title: 'Open the server''s paper in the browser'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-review'
+status: 'done'
 baseline_commit: '4b57ede7cf6ca7d43bbf180250b81d904035a479'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -103,3 +103,7 @@ The server implements `EditionStore` itself so the process can use `LocalEdition
 - `./gradlew :server:test` -- expected: bearer, sample, and existing-morning tests pass.
 - `./gradlew :server:buildFatJar :app:webApp:wasmJsBrowserDistribution` -- expected: fat jar and Wasm distribution build.
 - `docker build -t matutine -f server/Dockerfile .` -- expected: image builds when Docker is available.
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.

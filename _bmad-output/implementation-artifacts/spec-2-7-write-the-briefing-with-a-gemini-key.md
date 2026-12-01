@@ -2,7 +2,7 @@
 title: '2-7 Write the briefing with a Gemini key'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-review'
+status: 'done'
 baseline_commit: 'fd8aa8ffad6e0a644fdeeee090c499ae251bbb5f'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -84,3 +84,7 @@ The port is a lambda, not a vendor type in `:core`. The adapter names `gemini-2.
 
 **Commands:**
 - `./gradlew :core:jvmTest :app:shared:jvmTest :app:androidApp:testDebugUnitTest :app:desktopApp:compileKotlin` -- expected: BUILD SUCCESSFUL
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.

@@ -2,7 +2,7 @@
 title: '1-1 Open the sample front page'
 type: 'feature'
 created: '2026-11-07'
-status: 'review'
+status: 'done'
 route: 'oneshot'
 review_loop_iteration: 0
 baseline_commit: '886128c1413f57867c1942a71feca6c2deeed27f'
@@ -32,3 +32,7 @@ context:
 
 **Commands:**
 - `./gradlew :core:allTests :app:shared:allTests :app:desktopApp:compileKotlin :app:androidApp:assembleDebug` -- expected: BUILD SUCCESSFUL
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.

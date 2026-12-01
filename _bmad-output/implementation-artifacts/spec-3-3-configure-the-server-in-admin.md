@@ -2,7 +2,7 @@
 title: 'Configure the server in Admin'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '4950eb881e9c47277090d91900df761f7cb18889'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -43,3 +43,7 @@ context:
 - `./gradlew :server:test` — 21 tests pass
 - `./gradlew :core:jvmTest` — pass
 - `./gradlew :app:webApp:compileKotlinWasmJs` — pass
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.

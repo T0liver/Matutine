@@ -2,7 +2,7 @@
 title: 'Generate the morning edition on the server clock'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-review'
+status: 'done'
 baseline_commit: '4b57ede7cf6ca7d43bbf180250b81d904035a479'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -99,3 +99,7 @@ The clock is a one-second poll inside the server process. A tick is due when the
 **Commands:**
 - `./gradlew :server:test` -- expected: story 3.1 bearer and edition tests still pass, and the clock rows pass.
 - `./gradlew :core:jvmTest --tests hu.toliver.matutine.edition.LocalEditionRepositoryTest` -- expected: existing `runMorning` tests still pass.
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.

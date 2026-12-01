@@ -2,7 +2,7 @@
 title: 'Read the server edition on Desktop'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 story_key: '3-6-read-the-server-edition-on-desktop'
@@ -90,3 +90,7 @@ Desktop Settings reuse `phoneSettingsVisibility(serverLink != null)` for feeds, 
 
 **Commands:**
 - `./gradlew :core:jvmTest :app:shared:jvmTest :server:test :app:desktopApp:compileKotlin` -- expected: tests pass and Desktop compiles. No emulator.
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.

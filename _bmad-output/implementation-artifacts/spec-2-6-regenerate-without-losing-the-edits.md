@@ -2,7 +2,7 @@
 title: '2-6 Regenerate without losing the edits'
 type: 'feature'
 created: '2026-11-10'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 story_key: '2-6-regenerate-without-losing-the-edits'
@@ -81,3 +81,7 @@ Fresh events stay in source order. A morning calendar line is appended only when
 
 **Commands:**
 - `./gradlew :core:jvmTest :app:shared:jvmTest :app:androidApp:testDebugUnitTest :app:desktopApp:compileKotlin` -- expected: BUILD SUCCESSFUL
+
+## Human review
+
+Accepted 2026-12-01. The behavior works. The look is not the final UI. A later epic will redesign the interface. This close does not change the implementation.
