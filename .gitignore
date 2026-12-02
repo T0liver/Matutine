@@ -31,3 +31,7 @@ _bmad/custom/*.user.toml
 # Planning artifacts and sprint status under _bmad-output/ are versioned.
 # Loop orchestrator state stays local.
 .bmad-loop/
+
+# Python bytecode from the design skills
+__pycache__/
+*.pyc
