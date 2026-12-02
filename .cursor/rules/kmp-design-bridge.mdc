@@ -1,0 +1,39 @@
+---
+description: Bridge between the ui-ux-pro-max / impeccable design skills and this Kotlin Multiplatform (Compose Multiplatform) codebase.
+alwaysApply: true
+---
+
+# KMP design bridge
+
+The `ui-ux-pro-max` and `impeccable` skills are web-first. They talk about CSS, Tailwind, HTML and React. This project is Kotlin Multiplatform with Compose Multiplatform. This rule says how to use the skills here.
+
+## Use the design intelligence
+
+- Use both skills for their design judgment: palettes, type pairing, hierarchy, spacing rhythm, motion and UX copy.
+- Apply the UX laws they cite: Fitts's law (touch targets of at least 48dp, primary actions within thumb reach), Hick's law (few choices per screen), Miller's law (chunk information), Gestalt grouping (proximity, similarity, alignment), and WCAG AA (4.5:1 text contrast, 3:1 for large text and UI components, visible focus, content descriptions).
+- Respect the anti-slop bans in `impeccable` (see `reference/craft-floor.md`): no generic gradients, no identical card grids, no decoration without a purpose.
+- Use the critique workflows by name: `critique`, `audit`, `polish`, `distill`, `typeset`, `layout` (the skill's name for "arrange"), `harden`, `adapt`, `clarify`, `colorize`, `animate`, `onboard`.
+- This project designs for both mobile and web/desktop. Check every UI change on both.
+- Mobile: use the Android emulator (`Medium_Phone`), following `.cursor/skills/verify-android-emulator/SKILL.md` and the `android-cli` skill for screenshots and UI inspection.
+- Web/desktop: use the browser, `impeccable shot` and `impeccable live`, or the Compose Desktop or Wasm target where the project has one.
+- When a skill asks for `PRODUCT.md` or `DESIGN.md`, create and read them at the repository root. Write tokens in `DESIGN.md` in Compose terms (see below).
+
+## Translate everything into Compose Multiplatform
+
+- NEVER write CSS, Tailwind, HTML, or React/JSX code in `.kt` files, and never add web-only files to a shared module to hold a design idea.
+- Translate every design decision into idiomatic Compose Multiplatform:
+  - Colors become a `ColorScheme` (`lightColorScheme` / `darkColorScheme`) read through `MaterialTheme.colorScheme`. No hard-coded `Color(0xFF…)` in screens.
+  - Type becomes a `Typography` of `TextStyle`s read through `MaterialTheme.typography`. Sizes are `Sp`, and font families live in the theme.
+  - Spacing, sizes, radii and borders are `Dp`, taken from a small named scale (for example a `Spacing` object or a `CompositionLocal`). Shapes go in `MaterialTheme.shapes`.
+  - Elevation is tonal elevation or shadow elevation in `Dp`, not CSS box-shadow values.
+  - Responsive breakpoints become `WindowSizeClass`: Compact under 600dp, Medium 600–839dp, Expanded 840dp and up. Branch on the size class, not on platform checks or pixel widths.
+  - Motion uses `animate*AsState`, `AnimatedVisibility`, `updateTransition` and `tween` / `spring` specs, and respects the reduced-motion setting where the platform exposes it.
+- Prefer Material 3 components and adapt them through the theme. Build custom composables only where the design needs it.
+- Keep shared UI in `commonMain`. Platform-specific behavior goes behind `expect`/`actual` or a platform source set.
+
+## Scope guard for UI refactors
+
+- During UI work, do NOT change ViewModels, repositories, use cases, navigation routes or graphs, data models, DI wiring, or any business logic.
+- If a design change seems to need one of those, stop and tell the user what is needed instead of changing it.
+- Keep composable signatures stable. If a new parameter is unavoidable, make it optional with a default.
+- Keep user-visible strings in the project's existing string mechanism. Do not invent new copy structure.
