@@ -22,11 +22,11 @@ The `ui-ux-pro-max` and `impeccable` skills are web-first. They talk about CSS, 
 
 - NEVER write CSS, Tailwind, HTML, or React/JSX code in `.kt` files, and never add web-only files to a shared module to hold a design idea.
 - Translate every design decision into idiomatic Compose Multiplatform:
-  - Colors become a `ColorScheme` (`lightColorScheme` / `darkColorScheme`) read through `MaterialTheme.colorScheme`. No hard-coded `Color(0xFF…)` in screens.
-  - Type becomes a `Typography` of `TextStyle`s read through `MaterialTheme.typography`. Sizes are `Sp`, and font families live in the theme.
+  - Colors become a `ColorScheme` (`lightColorScheme` / `darkColorScheme`). In this project, components read the semantic tokens through `MatutineTheme.colors` (see `DESIGN.md`); the Material `ColorScheme` is filled from the same tokens so Material components and platform defaults match. No `Color(0xFF…)` outside `ui/theme/MatutineColors.kt`.
+  - Type becomes a `Typography` of `TextStyle`s. In this project, components read `MatutineTheme.type`, and the Material `Typography` is built from it. Sizes are `Sp`, and font families live in the theme.
   - Spacing, sizes, radii and borders are `Dp`, taken from a small named scale (for example a `Spacing` object or a `CompositionLocal`). Shapes go in `MaterialTheme.shapes`.
   - Elevation is tonal elevation or shadow elevation in `Dp`, not CSS box-shadow values.
-  - Responsive breakpoints become `WindowSizeClass`: Compact under 600dp, Medium 600–839dp, Expanded 840dp and up. Branch on the size class, not on platform checks or pixel widths.
+  - Responsive breakpoints become width classes: Compact under 600dp, Medium 600–839dp, Expanded 840dp and up. This project has no window-size-class dependency; read `LocalWidthClass` from `ui/theme/WidthClass.kt`. Branch on the width class, not on platform checks or pixel widths.
   - Motion uses `animate*AsState`, `AnimatedVisibility`, `updateTransition` and `tween` / `spring` specs, and respects the reduced-motion setting where the platform exposes it.
 - Prefer Material 3 components and adapt them through the theme. Build custom composables only where the design needs it.
 - Keep shared UI in `commonMain`. Platform-specific behavior goes behind `expect`/`actual` or a platform source set.
@@ -35,5 +35,6 @@ The `ui-ux-pro-max` and `impeccable` skills are web-first. They talk about CSS, 
 
 - During UI work, do NOT change ViewModels, repositories, use cases, navigation routes or graphs, data models, DI wiring, or any business logic.
 - If a design change seems to need one of those, stop and tell the user what is needed instead of changing it.
+- Exception: a story in `_bmad-output/planning-artifacts/ux-redesign-epics.md` that names such a change in its acceptance criteria and target files. Those changes are decisions in `ux-redesign-spec.md` §0, each in its own story; make only the change that story describes.
 - Keep composable signatures stable. If a new parameter is unavoidable, make it optional with a default.
 - Keep user-visible strings in the project's existing string mechanism. Do not invent new copy structure.
