@@ -1,19 +1,19 @@
 ---
 title: Matutine
-status: final
+status: draft
 created: 2026-11-07
-updated: 2026-11-07
+updated: 2026-12-02
 ---
 
 # PRD: Matutine
 
 ## 0. Document Purpose
 
-This PRD is the requirements contract for Matutine: what a person can do, what the contest entry must prove, and what is out. It is for the product owner, for epic and story breakdown, and for implementation. It builds on the initiative in `docs/project-brief.md`. Where that brief and later documents disagree, the shared decisions win: the UX spines (`EXPERIENCE.md`, `DESIGN.md`) decide what a person sees and does, and the architecture spine decides storage, generation, and sync. Pixel tokens, type ramps, and module layout stay in those documents and are not repeated here. Assumptions inferred while reconciling the sources are tagged `[ASSUMPTION]` and indexed in §9. Mechanism detail and the conflict log live in `addendum.md`.
+This PRD is the requirements contract for Matutine: what a person can do, what the contest entry must prove, and what is out. It is for the product owner, for epic and story breakdown, and for implementation. It builds on the initiative in `docs/project-brief.md`. Storage, generation, and sync follow the architecture spine. Visual treatment is not specified here. A new design session decides the look, including theme, layout, elevation, motion, and which elements appear. The current UX spines (`EXPERIENCE.md`, `DESIGN.md`) record the previous presentation and do not constrain that session. Leaving the look unbound removes no working behavior. Assumptions inferred while reconciling the sources are tagged `[ASSUMPTION]` and indexed in §9. Mechanism detail and the conflict log live in `addendum.md`.
 
 ## 1. Vision
 
-Matutine is a personal morning newspaper. One person opens today's front page and sees the day: a short briefing, stories whose headline size follows what they said they care about, today's events, and their tasks. It is a newspaper, not a feed of equal cards and not a chat.
+Matutine is a personal morning newspaper. One person opens today's front page and sees the day: a short briefing, stories ranked by what they said they care about, today's events, and their tasks. It is a newspaper, and it is not a chat. The look of that newspaper is open for a redesign.
 
 The product is also a Kotlin Multiplatform contest entry for KotlinConf 2027. Android and Desktop are the contest pair and work with no server. A judge on a fresh clone reaches a visible edition in a few minutes, with no account and no AI key. A committed second milestone adds a LAN server that generates the paper on a clock, then a web client that reads and lightly edits that same edition.
 
@@ -24,7 +24,7 @@ The bet is that a finished front page and a desktop typewriter are enough to mak
 ### 2.1 Jobs To Be Done
 
 - Open one front page and know the shape of today before leaving the page: what matters in the news, what is on the calendar, what tasks are waiting.
-- Have headline size follow topics the reader named, with no second, hidden ranking the reader did not set.
+- Have rank follow topics the reader named, with no second, hidden ranking the reader did not set. How that rank is shown is open.
 - Read that page on the phone in the morning, and edit it on the desktop like a page rather than a form.
 - Get a paper with no account. A model key improves the briefing; it is not required for the page to exist.
 - Once a server is running, read and lightly edit the same morning edition from the phone, the desktop, and the browser.
@@ -40,7 +40,7 @@ Two named roles carry the journeys. **Sam** is a contest judge with a few minute
 
 ### 2.3 Key User Journeys
 
-Journey IDs match the UX flows. Detail of layout and copy tone stays in `EXPERIENCE.md`.
+Journey IDs match the existing flows. Layout and visual treatment are decided in the design session. `EXPERIENCE.md` and `DESIGN.md` do not pin them.
 
 **UJ-1. Sam sees a newspaper before any setup.**
 - **Persona + context:** Sam is judging the entry from the README, on Desktop, with no key file and no account.
@@ -53,7 +53,7 @@ Journey IDs match the UX flows. Detail of layout and copy tone stays in `EXPERIE
 **UJ-2. O reads the morning paper on Android.**
 - **Persona + context:** O set a notification time. The edition already exists on the device.
 - **Entry state:** A local notification says "Today's edition is ready."
-- **Path:** O opens it. The Edition is today's date in a single column. The briefing is model text if a key is configured, otherwise an extractive summary followed by "Summary assembled from headlines." O reads an event and checks one task.
+- **Path:** O opens it. The Edition is today's edition. The briefing is model text if a key is configured, otherwise an extractive summary followed by "Summary assembled from headlines." O reads an event and checks one task.
 - **Climax:** The task shows completed on the page, and that completion is part of today's edition, so a later regeneration still shows it done.
 - **Edge case:** Notification permission is off, so no notification is posted, and opening the app still shows the edition. Calendar permission is off, so the page says "Calendar permission is off." and the stories still read.
 
@@ -67,7 +67,7 @@ Journey IDs match the UX flows. Detail of layout and copy tone stays in `EXPERIE
 **UJ-4. O rewrites the page on the typewriter.**
 - **Persona + context:** O wants the morning page to say what they mean, including a calendar line, not only the briefing.
 - **Entry state:** Today's edition on Desktop, from the window or the tray **Open**.
-- **Path:** The typewriter opens the whole edition in one mono column. O rewrites a briefing sentence and a calendar line. After a pause it saves. O closes the typewriter. Ranks return on the front page.
+- **Path:** The typewriter opens the whole edition. O rewrites a briefing sentence and a calendar line. After a pause it saves. O closes the typewriter. The front page shows the edited edition.
 - **Climax:** Both changes are on the front page. O generates again. Both changes are still there.
 - **Edge case:** Save fails. The page says "Couldn't save. Your text is still here." Escape does not discard the sentence. **Discard** returns the last saved text.
 
@@ -100,10 +100,10 @@ Use these terms exactly. Do not substitute "feed", "issue", "digest", or "articl
 - **Day key** — The civil date of an edition, `YYYY-MM-DD`, assigned by the generator. The device zone applies when the device generates. The server's configured zone applies when the server generates. Clients do not invent the day key. Editing the printed date changes the printed line and does not refile the edition.
 - **Morning edition** — The edition with role morning for today's day key. The front page shows only this edition. If it is missing, the front page is empty. A list is not a substitute front page.
 - **Extra** — Another edition for the same day key, opened from a same-day list. It is not the front page. `[ASSUMPTION]` The control that creates one is **New edition now**.
-- **Front page** — The newspaper layout of the morning edition: masthead, optional sample line, briefing, stories in rank order, calendar, tasks. One edition fills the view. The person scrolls. There is no second page and no swipe between days.
+- **Front page** — The morning edition view: masthead, optional sample line, briefing, stories in rank order, calendar, tasks. One edition fills the view. The person moves through that edition. There is no second page and no control that changes the day. How the view is drawn is decided in the design session.
 - **Briefing** — The short written opening of an edition. Model text when a key exists; otherwise an extractive summary.
 - **Story** — One RSS or Atom item placed on the front page. Events are not stories.
-- **Rank** — Lead, secondary, or note. How importance is drawn. Lead is at most one story. The generator stores rank. Clients do not re-rank. Layout preferences do not change rank.
+- **Rank** — Lead, secondary, or note. Stored importance. Lead is at most one story. The generator stores rank. Clients do not re-rank. A layout change does not change rank. How rank is shown is decided in the design session.
 - **Importance** — The set of topics the person named. The lead is the story that best fits those topics, then secondary, then note. Matutine does not keep a second, hidden idea of what matters.
 - **Topic** — One answer from Interests: a selected premade choice or a non-empty line. Stories that fit a topic outrank stories that do not.
 - **Interests** — The two questions whose answers are the topics.
@@ -124,34 +124,32 @@ Use these terms exactly. Do not substitute "feed", "issue", "digest", or "articl
 
 ### 4.1 The front page
 
-**Description:** The product is the morning edition drawn as a newspaper. Headline size is importance. The page is columns, a masthead, and ranks. It is not a stack of equal cards. Realizes UJ-1, UJ-2, UJ-3.
+**Description:** The morning edition shows the day: masthead, briefing, ranked stories, calendar, and tasks. How the page is drawn is decided in the design session. Realizes UJ-1, UJ-2, UJ-3.
 
 **Functional Requirements:**
 
 #### FR-1: Open today's front page
 
-O or Sam can open the morning edition as one newspaper page. Realizes UJ-1, UJ-2.
+O or Sam can open the morning edition. Realizes UJ-1, UJ-2.
 
 **Consequences (testable):**
-- The reading order is masthead, the sample line if present, briefing, stories in rank order, calendar, then tasks.
-- The primary view is not a flat list of equal items.
+- The front page shows the masthead, the sample line if present, the briefing, stories in rank order, the calendar, and tasks.
 - If today's morning edition is missing, the front page is empty. A list of other editions does not replace it.
 - The edition screen does not show whether the data is local or from the server.
 - Activating a story opens its source URL in the platform browser.
 - Section labels are "Briefing", "Calendar", and "Tasks".
-- Wide layout (at or above 960px) may put calendar and tasks in a rail. Below 960px, and the Android default, the page is one column in reading order. The rail is not read before the stories.
+- Visual order, columns, and chrome are decided in the design session.
 
 #### FR-2: Draw rank from the reader's topics
 
-The generator ranks stories from the person's topics, and every client draws headline size from that stored rank. Realizes UJ-3.
+The generator ranks stories from the person's topics, and every client shows that stored rank. How rank is drawn is decided in the design session. Realizes UJ-3.
 
 **Consequences (testable):**
 - Ranks are lead, secondary, and note. There is at most one lead.
 - With topics set, the lead is the story that best fits those topics.
 - With no topics yet, the edition still generates, rank follows source order, the first story is the lead, and a line opens Interests with "What do you want to read about?" `[ASSUMPTION: source-order fallback]`
-- Clients do not re-rank. A layout change rearranges blocks and does not change rank.
-- The page does not animate between ranks. Rank is type size plus source order, not color.
-- No model name, sparkle, or chat box appears on the edition.
+- Clients do not re-rank. A layout change does not change rank.
+- The edition has no chat box.
 
 #### FR-3: Show a briefing that still finishes with no key
 
@@ -163,23 +161,21 @@ The morning edition includes one briefing block. Realizes UJ-2, UJ-5.
 - The page is a finished edition in both cases. There is no follow-up box.
 - The briefing is read-only on the Android and Desktop front pages. It is editable in the typewriter and by light edit.
 
-#### FR-4: Keep the edition a newspaper
+#### FR-4: Leave the edition's presentation open
 
-The default edition reads as a broadsheet. Chrome does not dress itself as the paper. Realizes UJ-1.
+The morning edition is a newspaper. Its visual treatment is decided in a later design session and is not a requirement of this PRD. Realizes UJ-1.
 
 **Consequences (testable):**
-- The default theme is Newsprint: warm paper, black ink, one dark-red rule under the name, serif text.
-- The sample line, when shown, is the text `SAMPLE EDITION`, not color alone.
-- The edition is flat: no story shadows, no equal-card feed, no logo mark, no thumbnail, no avatars, no badge counts.
-- Voice on the page is the date, the facts, and the day's list. No cheer, no streaks, no chat.
+- This PRD does not require or forbid a theme, palette, type family, elevation, card, logo, thumbnail, avatar, badge, or motion treatment.
+- The sample line, when shown, is the text `SAMPLE EDITION`.
 - Empty copy is exact: "No stories yet." (calendar and tasks still show), "No events today.", "No tasks yet." (the add line remains).
-- A theme replaces paper, ink, and rule together and keeps the contrast floor. Which families and hex values stay in `DESIGN.md`.
+- Where settings expose a theme or a layout, the edition uses the chosen values. What those options contain is decided in the design session.
+- The edition is not a chat.
 
 **Feature-specific NFRs:**
-- Text and controls meet WCAG 2.2 AA on all three clients, including every alternate theme. `[ASSUMPTION: the UX spine marks the level as assumed]`
+- Text and controls meet WCAG 2.2 AA on all three clients, including every theme the design session ships. `[ASSUMPTION: the UX spine marks the level as assumed]`
 - English only. `[ASSUMPTION]`
 - Android touch targets on the edition and in Settings are at least 48dp. Desktop and web chrome controls are at least 40px.
-- No information is carried by motion. Celebratory motion is banned.
 
 ### 4.2 Demo, sources, and the first real edition
 
@@ -279,7 +275,7 @@ Android posts a local notification for the current edition at the time in Settin
 **Consequences (testable):**
 - The default body is "Today's edition is ready." O can replace that sentence.
 - The default time is 07:00 in the device zone. `[ASSUMPTION]`
-- The title is Matutine. There is no custom notification layout and no push.
+- The title is Matutine. There is no push.
 - Activating the notification opens today's morning edition.
 - If notification permission is off, nothing is posted, Settings still holds the time, and opening the app still shows the edition.
 - `[NOTE FOR PM]` The architecture spine does not say whether Android notifies when today's morning edition is missing and the tick does not insert one. Until that is closed, do not post a notification that opens an empty front page.
@@ -298,7 +294,7 @@ O can refresh today's morning edition or add another edition the same day.
 
 **Consequences (testable):**
 - **Regenerate** targets the current morning edition, keeps its id, and refreshes generated stories, rank, events, and tasks from sources.
-- User edits that are part of the document remain after regenerate, including a rewritten briefing and a rewritten calendar line (UJ-4) and a completed or added task (UJ-2). `[ASSUMPTION: the UX spines require edits to survive regenerate. The architecture spine says regenerate replaces the morning paper's body and that an edit may change only story text and briefing text. This FR follows the UX spines. The spine needs a revision; see addendum.]`
+- User edits that are part of the document remain after regenerate, including a rewritten briefing and a rewritten calendar line (UJ-4) and a completed or added task (UJ-2). `[ASSUMPTION: UJ-4 and UJ-2 require edits to survive regenerate. The architecture spine says regenerate replaces the morning paper's body and that an edit may change only story text and briefing text. This FR follows those journeys. The spine needs a revision; see addendum. The UX spines no longer decide visual treatment.]`
 - **New edition now** inserts an extra and leaves every other edition untouched. The front page remains today's morning edition.
 - There is no archive of past days and no revision number on the page.
 
@@ -313,8 +309,8 @@ O can refresh today's morning edition or add another edition the same day.
 On Desktop, O can change any part of the current edition. Realizes UJ-4.
 
 **Consequences (testable):**
-- The typewriter is one mono column of the whole edition in reading order, including calendar lines and tasks. Any part can be changed. Lines can be added. Blocks can be reordered.
-- It does not scale headline ranks. Close returns to the front page with ranks applied.
+- The typewriter opens the whole edition, including calendar lines and tasks. Any part can be changed. Lines can be added. Blocks can be reordered. How the editor is drawn is decided in the design session.
+- Close returns to the front page with the stored ranks.
 - It saves when typing pauses and again on close.
 - Escape closes the typewriter after a save attempt and closes nothing else.
 - A failed save says "Couldn't save. Your text is still here." **Discard** restores the last saved edition. The word is Discard, not Cancel.
@@ -327,7 +323,7 @@ On the web Edition, O can change any block in place. Realizes UJ-6. Milestone B.
 
 **Consequences (testable):**
 - Activate a block, edit in place, leave the field to save.
-- The active string keeps its display type. Light edit uses an underline, not a mono face and not a toolbar.
+- The visual treatment of the editing state is decided in the design session.
 - Last write wins. There is no merge screen.
 - A failed save keeps the edited line until save or Discard.
 
@@ -344,8 +340,8 @@ O can configure the device without a server. Realizes UJ-7.
 **Consequences (testable):**
 - Android Settings holds local sources, topics, notification time, notification text, theme, layout, an optional key, and an optional server.
 - Desktop Settings holds local sources, topics, an optional key, and an optional server. Theme and layout are Android customization.
-- One row, one setting. The previous saved value stays until a new value succeeds.
-- Newsprint is the default theme and the default column layout.
+- The previous saved value stays until a new value succeeds.
+- The default theme and the default layout are decided in the design session.
 - Keys live in config and are never committed. A missing key still yields an edition (FR-3).
 - At most one summarization call per generation. No chatbot. The MVP provider is the Google Gemini free tier, or no key. A provider that needs paid credits is out.
 
@@ -418,12 +414,12 @@ Sam can follow the README to a front page. Realizes UJ-1.
 ## 5. Non-Goals (Explicit)
 
 - iOS, and any claim of iOS support.
-- Email as a source. Push notifications. Real-time collaboration or a conflict UI. Public-internet access. Accounts. A chatbot. Printer hardware and a print button. Importing a file from disk. An archive of past days. Badge counts. Celebratory motion. A second modal.
+- Email as a source. Push notifications. Real-time collaboration or a conflict UI. Public-internet access. Accounts. A chatbot. Printer hardware and a print button. Importing a file from disk. An archive of past days.
 - More than one user, and sharing an edition with another person.
 - Paid-credit AI providers in the contest scope.
 - The contest essay and the submission form. Those are the author's, outside the build.
 - Read-later triage, receipt scanning, meeting notes, a private journal, a meal planner.
-- Pixel specs, type ramps, and spacing scales. Those live in `DESIGN.md`.
+- A pinned visual treatment. Theme, type, spacing, elevation, and component choice belong to the design session. The current `DESIGN.md` does not constrain that session.
 
 ## 6. MVP Scope
 
@@ -451,7 +447,7 @@ The scope kind is an experience MVP plus a committed platform increment. Milesto
 
 ## 7. Success Metrics
 
-The thesis is that a stranger recognizes a newspaper and can reach one without an account. Metrics check that, not engagement.
+The thesis is that a stranger can reach today's edition without an account, and that the edition reads as a newspaper. The visual means belong to the design session. Metrics check the path and the behavior.
 
 **Primary**
 - **SM-1**: Judge path. A person who is not the author follows the README from a fresh clone and, within a few minutes, sees a front page on Android and on Desktop with no account and no AI key. Validates FR-5, FR-22.
@@ -464,7 +460,7 @@ The thesis is that a stranger recognizes a newspaper and can reach one without a
 
 **Counter-metrics (do not optimize)**
 - **SM-C1**: Setup burden. Do not add accounts, key prompts, or interest questions to the judge's first screen. Counterbalances SM-1.
-- **SM-C2**: Feed density. Do not add stories, badges, or a second page to make the paper look fuller. A short page with a real lead is the point. Counterbalances SM-2.
+- **SM-C2**: Feed density. Do not add stories or a second page to make the edition look fuller. A short page with a real lead is the point. Counterbalances SM-2.
 - **SM-C3**: Scope creep against the video date. Do not drop Milestone B, and do not pull PDF, audio, or the widget forward, to protect the earlier recording day. Counterbalances SM-5.
 
 ## 8. Open Questions

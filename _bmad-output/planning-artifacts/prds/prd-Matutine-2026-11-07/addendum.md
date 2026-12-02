@@ -4,9 +4,9 @@ Not requirements. This file keeps the mechanism and the conflicts that the PRD r
 
 ## Precedence used while writing
 
-O said the brief is the initiative intent and the architecture and UX docs are the shared decisions. Applied in that order when they disagree:
+O said the brief is the initiative intent, and the architecture spine remains the authority for storage, generation, and sync. On 2026-12-02 O unbound the visual treatment for a redesign. Applied in that order when sources disagree:
 
-1. UX spines win on what a person sees and does.
+1. This PRD states what a person can do. Visual treatment is unbound. A design session decides the look. The current UX spines (`EXPERIENCE.md`, `DESIGN.md`) record the previous presentation and do not constrain that session.
 2. The architecture spine wins on storage, identity, sync, and who is allowed to generate.
 3. The decision freeze wins on milestone cuts and on CalDAV events, where the spine is silent or names a later source on the same port.
 4. The brief and the spec inform intent. They do not override the three above.
@@ -19,7 +19,8 @@ O said the brief is the initiative intent and the architecture and UX docs are t
 | Edits vs regenerate | User edits, including a calendar line and task completion, remain after explicit regenerate. Automatic morning run only inserts when absent. | Spine: regenerate replaces the body; an edit may change only story text and briefing text. | UJ-4 and UJ-2 state the climax in the final UX spine. Open Question 1 still blocks a merge algorithm. |
 | Tasks in Milestone A | In-app list only. | Spine names Todoist, in-app list, and CalDAV `VTODO` together. Brief and spec agree with the spine. | The freeze's milestone cut is explicit. The port should accept the later sources without a redesign. |
 | CalDAV events | In Milestone A, with the device calendar and ICS. | Spine describes calendar as ICS plus a device snapshot and uses CalDAV for to-dos. | The freeze lists three calendar sources in A and names Baikal as the reference server. |
-| Importance | Topics the person named, stored as rank, drawn as type size. | Freeze left importance undefined. | The UX spine closed it. The spine's "clients do not re-rank" still holds. |
+| Importance | Topics the person named, stored as rank. Clients do not re-rank. How rank is shown is unbound. | Freeze left importance undefined. The 2026-11-07 PRD also required type size, source order, and no color or rank motion. | The UX spine closed the stored rank. On 2026-12-02 O lifted the drawing rules so a redesign can explore them. O will lead the design toward a clear rank treatment. Those rules are not PRD blockers. |
+| Visual treatment | Unbound. The design session decides theme, layout, elevation, cards, depth, logos, thumbnails, avatars, badges, motion, and component choice. Working behavior stays. The product remains a morning newspaper, and it is not a chat. | Newsprint, the flat page, the ban on cards and depth, the ban on logo, thumbnail, avatars, and badge counts, and "UX spines win on what a person sees." | Those bans kept implementation agents off visual invention during the functional build. O is now running a design session and does not want an element ban to stop it. No functionality is removed. Storage, generation, and sync are unchanged. |
 | No-key briefing | Extractive summary plus the sentence "Summary assembled from headlines." | Brief also allowed plain headlines with no extractive sentence. | UX specifies the sentence. The page still completes. |
 | Web stack | Not a requirement. | Freeze says the web module is JS and Wasm. Brief and spec say Kotlin/Wasm. | Implementation detail. Compose for Web, served by the server, is the product fact. |
 
