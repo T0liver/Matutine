@@ -18,18 +18,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,15 @@ internal val NoticeIconGap: Dp = Space.s3
 
 /** The action label has 12dp at each side, like the quiet button. */
 private val NoticeActionPadding: Dp = Space.s3
+
+/** The action underline is 1dp thick, in the label colour. */
+internal val NoticeUnderlineThickness: Dp = 1.dp
+
+/** The action underline sits 2dp below the baseline. */
+internal val NoticeUnderlineOffset: Dp = 2.dp
+
+/** The line's vertical position: [offsetPx] below the [baseline]. */
+internal fun noticeUnderlineY(baseline: Float, offsetPx: Float): Float = baseline + offsetPx
 
 /** A notice shows its action only when it has both a label and a callback. */
 internal fun noticeHasAction(actionLabel: String?, onAction: (() -> Unit)?): Boolean =
@@ -152,13 +164,27 @@ private fun NoticeAction(label: String, onClick: () -> Unit) {
             .padding(horizontal = NoticeActionPadding),
         contentAlignment = Alignment.Center,
     ) {
+        // The underline is drawn here, not with TextDecoration.Underline: on Desktop the decoration
+        // keeps the colour of the first layout, so after a Light and Dark switch it is invisible.
+        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val underlineColor = look.label
         Text(
             text = label,
             style = MatutineTheme.type.control,
-            color = look.label,
-            textDecoration = TextDecoration.Underline,
+            color = underlineColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout = it },
+            modifier = Modifier.drawBehind {
+                val result = layout ?: return@drawBehind
+                val y = noticeUnderlineY(result.getLineBaseline(0), NoticeUnderlineOffset.toPx())
+                drawLine(
+                    color = underlineColor,
+                    start = Offset(result.getLineLeft(0), y),
+                    end = Offset(result.getLineRight(0), y),
+                    strokeWidth = NoticeUnderlineThickness.toPx(),
+                )
+            },
         )
     }
 }

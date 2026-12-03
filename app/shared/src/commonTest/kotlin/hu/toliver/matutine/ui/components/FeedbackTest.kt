@@ -24,6 +24,13 @@ class FeedbackTest {
     }
 
     @Test
+    fun theNoticeActionUnderlineIsDrawnBelowTheBaseline() {
+        assertEquals(1.dp, NoticeUnderlineThickness)
+        assertEquals(2.dp, NoticeUnderlineOffset)
+        assertEquals(34f, noticeUnderlineY(baseline = 30f, offsetPx = 4f))
+    }
+
+    @Test
     fun aNoticeAnnouncesPolitely() {
         assertEquals(LiveRegionMode.Polite, NoticeLiveRegion)
     }
