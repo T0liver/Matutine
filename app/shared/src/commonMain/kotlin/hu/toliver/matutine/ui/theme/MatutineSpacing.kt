@@ -47,15 +47,6 @@ object Space {
     val s20: Dp = 80.dp
 }
 
-/**
- * How the reader points: a finger or a mouse. It sets the height of controls and fields.
- *
- * Declared here because the derived sizes are the first code to need it. Story 1.6 owns
- * the width-class file and moves this enum into `WidthClass.kt`, where it adds the
- * platform rules (Android `Touch`, Desktop `Pointer`, the web `Pointer` at Expanded).
- */
-enum class InputKind { Touch, Pointer }
-
 /** Height of a button, chip or row: 48dp on touch, 40dp with a pointer. */
 fun controlHeight(inputKind: InputKind): Dp = when (inputKind) {
     InputKind.Touch -> 48.dp

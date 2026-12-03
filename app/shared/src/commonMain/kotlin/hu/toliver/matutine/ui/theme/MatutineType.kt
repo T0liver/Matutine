@@ -20,15 +20,6 @@ import androidx.compose.ui.unit.sp
  */
 
 /**
- * The three window width classes (DESIGN.md, Layout > Width classes).
- *
- * Declared here because the type scale is the first code to need it. Story 1.6 owns
- * the width-class file and moves this enum into `WidthClass.kt`, where it adds
- * `rememberWidthClass()`, the thresholds and `InputKind`.
- */
-enum class WidthClass { Compact, Medium, Expanded }
-
-/**
  * Every text role of the design. Fifteen of them map to the Material 3 slots in
  * [toTypography]; the other six (`controlStrong`, `deckLead`, `rowTitle`, `input`, `time`
  * and `stamp`) exist only here.
