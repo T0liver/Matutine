@@ -33,20 +33,20 @@ Gated stories wait for these. The owner fills in the Status column before or dur
 
 | Decision | Spec §0 | Gated story | Status |
 |---|---|---|---|
-| D1 No bottom navigation or rail | Presentation | 2.1 | pending |
-| D3 Android follows the width class | Presentation | 3.1 | pending |
-| D4 Android back follows the transitions | Behaviour | 2.4 | pending |
-| D5 Theme ids system, light, dark | Behaviour | 1.8 | pending |
-| D6 Interests save as you go | Behaviour | 5.1 | pending |
-| D7 Day lines stored apart (and: clear each morning? default no) | Behaviour | 5.3 | pending |
-| D8 Typewriter keeps rank slots | Behaviour | 4.4 | pending |
-| D9 Discard changes to the opening text | Behaviour | 4.5 | pending |
-| D10 Source weight as room | Behaviour | 9.1, 9.2 | pending |
-| D11 The M mark | Presentation | 1.9 | pending |
-| D14 Hide one-option pickers | Presentation | 6.1 | pending |
-| D15 Phone calendar row without a switch | Presentation | 6.2 | pending |
-| D16 Web topic line opens Admin | Presentation | 3.7 | pending |
-| New copy in spec §5.3 | Copy | 6.2, 7.1 | pending |
+| D1 No bottom navigation or rail | Presentation | 2.1 | approved (2026-12-03) |
+| D3 Android follows the width class | Presentation | 3.1 | approved (2026-12-03) |
+| D4 Android back follows the transitions | Behaviour | 2.4 | approved (2026-12-03) |
+| D5 Theme ids system, light, dark | Behaviour | 1.8 | approved (2026-12-03) |
+| D6 Interests save as you go | Behaviour | 5.1 | approved (2026-12-03) |
+| D7 Day lines stored apart, kept until removed (not cleared each morning) | Behaviour | 5.3 | approved (2026-12-03) |
+| D8 Typewriter keeps rank slots | Behaviour | 4.4 | approved (2026-12-03) |
+| D9 Discard changes to the opening text | Behaviour | 4.5 | approved (2026-12-03) |
+| D10 Source weight as room | Behaviour | 9.1, 9.2 | approved (2026-12-03) |
+| D11 The M mark | Presentation | 1.9 | approved (2026-12-03) |
+| D14 Hide one-option pickers | Presentation | 6.1 | approved (2026-12-03) |
+| D15 Phone calendar row without a switch | Presentation | 6.2 | approved (2026-12-03) |
+| D16 Web topic line opens Admin | Presentation | 3.7 | approved (2026-12-03) |
+| New copy in spec §5.3 | Copy | 6.2, 7.1 | approved (2026-12-03) |
 
 D2, D12, D13 and D17 are already reflected in the documents and need no gate.
 

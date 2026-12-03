@@ -51,7 +51,7 @@ The brief for this spec asked for some patterns that the locked design (variant 
 | D16 | The web front page's "What do you want to read about?" opens Admin | Today it does nothing on the web | Presentation | 3.7 |
 | D17 | `.impeccable/design.json` is not written | Optional sidecar; `DESIGN.md` carries every token | Process | — |
 
-Open question for the owner (does not block any story before 5.3): should day lines clear themselves each morning? This spec keeps them until removed, which is today's behaviour.
+All decisions D1–D16 and the new copy in §5.3 were approved by the owner on 2026-12-03. Day lines are kept until removed (today's behaviour); they do not clear themselves each morning.
 
 ## 1. Contract: what must not change
 
