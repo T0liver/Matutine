@@ -10,6 +10,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import hu.toliver.matutine.edition.EDITION_THEME_DARK
+import hu.toliver.matutine.edition.EDITION_THEME_LIGHT
+import hu.toliver.matutine.edition.EDITION_THEME_SYSTEM
 import hu.toliver.matutine.theme.LocalMatutineEditionColors
 import hu.toliver.matutine.theme.LocalMatutineEditionTypography
 import hu.toliver.matutine.theme.rememberFrostEditionTypography
@@ -32,14 +35,22 @@ enum class ThemeMode {
     Dark,
     ;
 
+    /** The id stored in the reader settings: one of the `EDITION_THEME_*` ids in core. */
+    val id: String
+        get() = when (this) {
+            System -> EDITION_THEME_SYSTEM
+            Light -> EDITION_THEME_LIGHT
+            Dark -> EDITION_THEME_DARK
+        }
+
     companion object {
         /**
-         * `"light"` is [Light], `"dark"` is [Dark]. Anything else (the old `"newsprint"`, an
-         * unknown id, a missing id) is [System].
+         * `"light"` is [Light], `"dark"` is [Dark], `"system"` is [System]. Anything else (the
+         * old `"newsprint"`, an unknown id, a missing id) is [System].
          */
         fun fromId(id: String?): ThemeMode = when (id?.trim()?.lowercase()) {
-            "light" -> Light
-            "dark" -> Dark
+            EDITION_THEME_LIGHT -> Light
+            EDITION_THEME_DARK -> Dark
             else -> System
         }
     }

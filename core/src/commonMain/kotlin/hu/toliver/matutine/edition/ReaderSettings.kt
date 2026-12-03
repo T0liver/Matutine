@@ -5,11 +5,22 @@ import kotlinx.serialization.Serializable
 const val DEFAULT_NOTIFICATION_TIME = "07:00"
 const val EDITION_READY_NOTIFICATION_BODY = "Today's edition is ready."
 const val EDITION_NOTIFICATION_TITLE = "Matutine"
-const val DEFAULT_EDITION_THEME = "newsprint"
+const val EDITION_THEME_SYSTEM = "system"
+const val EDITION_THEME_LIGHT = "light"
+const val EDITION_THEME_DARK = "dark"
+
+/**
+ * The theme a reader has not chosen yet. A stored `newsprint` (the only id before the redesign),
+ * an unknown id or a missing id all read as this. Reading never rewrites the stored value: it
+ * changes only when the reader picks a theme.
+ */
+const val DEFAULT_EDITION_THEME = EDITION_THEME_SYSTEM
 const val DEFAULT_EDITION_LAYOUT = "newsprint"
 
 val EDITION_THEME_OPTIONS: List<Pair<String, String>> = listOf(
-    DEFAULT_EDITION_THEME to "Newsprint",
+    EDITION_THEME_SYSTEM to "Follow system",
+    EDITION_THEME_LIGHT to "Light",
+    EDITION_THEME_DARK to "Dark",
 )
 
 val EDITION_LAYOUT_OPTIONS: List<Pair<String, String>> = listOf(

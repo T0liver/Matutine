@@ -2070,4 +2070,23 @@ class SampleGeneratorTest {
         assertEquals(DEFAULT_EDITION_THEME, repo.savedEditionTheme())
         assertEquals(DEFAULT_EDITION_LAYOUT, repo.savedEditionLayout())
     }
+
+    @Test
+    fun savedEditionTheme_readsStoredNewsprintAsSystemAndDoesNotRewriteIt() {
+        val store = FakeStore(settings = ReaderSettings(editionTheme = "newsprint"))
+        val repo = LocalEditionRepository(store)
+        assertEquals("system", repo.savedEditionTheme())
+        assertEquals("newsprint", store.readSettings()?.editionTheme)
+    }
+
+    @Test
+    fun saveEditionTheme_storesThePickedThemeAndRejectsNewsprint() {
+        val store = FakeStore(settings = ReaderSettings(editionTheme = "newsprint"))
+        val repo = LocalEditionRepository(store)
+        assertTrue(repo.saveEditionTheme("dark").isSuccess)
+        assertEquals("dark", store.readSettings()?.editionTheme)
+        assertEquals("dark", repo.savedEditionTheme())
+        assertTrue(repo.saveEditionTheme("newsprint").isFailure)
+        assertEquals("dark", store.readSettings()?.editionTheme)
+    }
 }

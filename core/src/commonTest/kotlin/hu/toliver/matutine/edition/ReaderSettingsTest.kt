@@ -47,4 +47,50 @@ class ReaderSettingsTest {
         assertEquals(DEFAULT_EDITION_THEME, settings.resolvedEditionTheme())
         assertEquals(DEFAULT_EDITION_LAYOUT, settings.resolvedEditionLayout())
     }
+
+    @Test
+    fun themeOptions_areSystemLightAndDark() {
+        assertEquals(
+            listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark"),
+            EDITION_THEME_OPTIONS,
+        )
+        assertEquals("system", DEFAULT_EDITION_THEME)
+    }
+
+    @Test
+    fun layoutOptions_stayNewsprintColumns() {
+        assertEquals(listOf("newsprint" to "Newsprint columns"), EDITION_LAYOUT_OPTIONS)
+        assertEquals("newsprint", DEFAULT_EDITION_LAYOUT)
+    }
+
+    @Test
+    fun resolvedEditionTheme_keepsEachKnownId() {
+        assertEquals("system", ReaderSettings(editionTheme = "system").resolvedEditionTheme())
+        assertEquals("light", ReaderSettings(editionTheme = "light").resolvedEditionTheme())
+        assertEquals("dark", ReaderSettings(editionTheme = "dark").resolvedEditionTheme())
+        assertEquals("dark", ReaderSettings(editionTheme = "  Dark ").resolvedEditionTheme())
+    }
+
+    @Test
+    fun resolvedEditionTheme_readsOldNewsprintAsSystem() {
+        val settings = decodeReaderSettings("""{"editionTheme":"newsprint"}""")
+        assertEquals("newsprint", settings.editionTheme)
+        assertEquals("system", settings.resolvedEditionTheme())
+    }
+
+    @Test
+    fun resolvedEditionTheme_readsUnknownEmptyAndMissingIdsAsSystem() {
+        assertEquals("system", ReaderSettings(editionTheme = "moonlit").resolvedEditionTheme())
+        assertEquals("system", ReaderSettings(editionTheme = "").resolvedEditionTheme())
+        assertEquals("system", decodeReaderSettings("{}").resolvedEditionTheme())
+    }
+
+    @Test
+    fun normalizeEditionThemeId_acceptsOnlyTheThreeIds() {
+        assertEquals("system", normalizeEditionThemeId("system"))
+        assertEquals("light", normalizeEditionThemeId(" Light "))
+        assertEquals("dark", normalizeEditionThemeId("DARK"))
+        assertNull(normalizeEditionThemeId("newsprint"))
+        assertNull(normalizeEditionThemeId(""))
+    }
 }

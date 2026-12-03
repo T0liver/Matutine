@@ -166,7 +166,7 @@ class RemoteEditionRepositoryTest {
 
         assertEquals(Result.success(Unit), repo.saveNotificationTime("08:15"))
         assertEquals(Result.success(Unit), repo.saveNotificationBody("Ready when you are."))
-        assertEquals(Result.success(Unit), repo.saveEditionTheme("newsprint"))
+        assertEquals(Result.success(Unit), repo.saveEditionTheme("dark"))
         assertEquals(Result.success(Unit), repo.saveEditionLayout("newsprint"))
         repo.saveTopics(listOf("Markets"))
         val savedFeed = repo.saveFeedUrl("https://example.com/rss.xml")

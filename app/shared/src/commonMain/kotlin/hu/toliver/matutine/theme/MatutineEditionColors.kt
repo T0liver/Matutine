@@ -3,9 +3,10 @@ package hu.toliver.matutine.theme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import hu.toliver.matutine.edition.DEFAULT_EDITION_THEME
 import hu.toliver.matutine.ui.theme.FrostLight
 import hu.toliver.matutine.ui.theme.MatutineColors
+import hu.toliver.matutine.ui.theme.ThemeMode
+import hu.toliver.matutine.ui.theme.frostColorsFor
 
 data class MatutineEditionColors(
     val paper: Color,
@@ -48,7 +49,10 @@ object EditionThemeColors {
         @Composable get() = LocalMatutineEditionColors.current
 }
 
-fun resolveEditionTheme(themeId: String): MatutineEditionColors = when (themeId.trim().lowercase()) {
-    DEFAULT_EDITION_THEME -> MatutineEditionColors.newsprint()
-    else -> MatutineEditionColors.newsprint()
-}
+/**
+ * The edition colours for a stored theme id: `light` and `dark` give the Frost palette of that
+ * name, and `system`, an unknown id or the old `newsprint` give the palette that follows
+ * [systemDark]. It no longer forces Newsprint.
+ */
+fun resolveEditionTheme(themeId: String, systemDark: Boolean = false): MatutineEditionColors =
+    frostColorsFor(ThemeMode.fromId(themeId), systemDark).toEditionColors()
