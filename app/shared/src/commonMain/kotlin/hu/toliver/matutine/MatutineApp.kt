@@ -117,6 +117,7 @@ fun MatutineApp(
     }
     var screen by remember { mutableStateOf<MatutineScreen>(MatutineScreen.Edition) }
     var typewriterDraft by remember { mutableStateOf("") }
+    var typewriterSessionSaved by remember { mutableStateOf(false) }
     LaunchedEffect(trayOpenRequest) {
         if (trayOpenRequest > 0) {
             if (screen == MatutineScreen.Typewriter) {
@@ -265,6 +266,7 @@ fun MatutineApp(
                     onOpenTypewriter = if (showsTypewriter() && ready != null) {
                         {
                             typewriterDraft = EditionTranscript.render(ready.edition)
+                            typewriterSessionSaved = false
                             screen = MatutineScreen.Typewriter
                         }
                     } else {
@@ -274,12 +276,30 @@ fun MatutineApp(
                 MatutineScreen.Typewriter -> typewriter(
                     TypewriterPane(
                         text = typewriterDraft,
-                        saved = viewModel.typewriterSaved,
+                        saved = typewriterSessionSaved,
                         error = viewModel.typewriterError,
-                        onTextChange = { typewriterDraft = it },
-                        onPause = { viewModel.saveTypewriter(it) },
-                        onDiscard = { typewriterDraft = viewModel.discardTypewriter() },
+                        onTextChange = {
+                            typewriterSessionSaved = false
+                            typewriterDraft = it
+                        },
+                        onPause = { text ->
+                            typewriterSessionSaved = false
+                            viewModel.saveTypewriter(text) { ok ->
+                                if (ok && typewriterDraft == text) typewriterSessionSaved = true
+                            }
+                        },
+                        onDiscard = {
+                            typewriterSessionSaved = false
+                            typewriterDraft = viewModel.discardTypewriter()
+                        },
                         onEscape = { viewModel.escapeTypewriter(typewriterDraft) { screen = MatutineScreen.Edition } },
+                        onSaveNow = {
+                            val text = typewriterDraft
+                            typewriterSessionSaved = false
+                            viewModel.saveTypewriter(text) { ok ->
+                                if (ok && typewriterDraft == text) typewriterSessionSaved = true
+                            }
+                        },
                     ),
                 )
             }
