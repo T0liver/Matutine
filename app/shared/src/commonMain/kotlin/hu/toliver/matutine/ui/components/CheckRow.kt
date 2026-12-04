@@ -22,7 +22,9 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,7 +42,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,7 @@ import hu.toliver.matutine.ui.theme.Space
 import hu.toliver.matutine.ui.theme.controlHeight
 import hu.toliver.matutine.ui.theme.focusRing
 import hu.toliver.matutine.ui.theme.tween
+import kotlin.math.floor
 
 /*
  * The task checkbox row of the First Light design (DESIGN.md, Chips and choices > Checkbox;
@@ -180,8 +183,18 @@ internal fun checkBoxLook(colors: MatutineColors, checked: Boolean, enabled: Boo
 internal fun checkRowTextColor(colors: MatutineColors, checked: Boolean, enabled: Boolean): Color =
     if (checked || !enabled) colors.ink2 else colors.ink
 
-internal fun checkRowTextDecoration(checked: Boolean): TextDecoration =
-    if (checked) TextDecoration.LineThrough else TextDecoration.None
+/** Only a done task is struck through. The strike is drawn by the row, not by `TextDecoration`. */
+internal fun checkRowIsStruck(checked: Boolean): Boolean = checked
+
+/** The strike is 1dp thick, in the colour of the text it crosses. */
+internal val CheckRowStrikeThickness: Dp = 1.dp
+
+/** The x-height of the reading face as a share of its font size. The strike runs through its middle. */
+internal const val CheckRowXHeightRatio: Float = 0.5f
+
+/** The strike's vertical position: half an x-height above the [baseline], for a font of [fontSizePx]. */
+internal fun checkRowStrikeY(baseline: Float, fontSizePx: Float): Float =
+    baseline - fontSizePx * CheckRowXHeightRatio / 2f
 
 /** The check is fully drawn when checked and not drawn at all when not. */
 internal fun checkDrawTarget(checked: Boolean): Float = if (checked) 1f else 0f
@@ -259,12 +272,35 @@ fun CheckRow(
     ) {
         CheckBox(look, checked)
         Spacer(Modifier.width(Space.s3))
+        // The strike is drawn here, not with TextDecoration.LineThrough: on Desktop a decoration
+        // keeps the colour of the first layout, so after a Light and Dark switch it stays in the old
+        // theme's ink. The line follows every line of the text, so a wrapped task is struck on each.
+        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val textColor = checkRowTextColor(colors, checked, enabled)
+        val struck = checkRowIsStruck(checked)
         Text(
             text = text,
             style = type.reading,
-            color = checkRowTextColor(colors, checked, enabled),
-            textDecoration = checkRowTextDecoration(checked),
-            modifier = Modifier.weight(1f),
+            color = textColor,
+            onTextLayout = { layout = it },
+            modifier = Modifier
+                .weight(1f)
+                .drawBehind {
+                    val result = layout ?: return@drawBehind
+                    if (!struck) return@drawBehind
+                    val fontSizePx = type.reading.fontSize.toPx()
+                    val thickness = CheckRowStrikeThickness.toPx()
+                    for (line in 0 until result.lineCount) {
+                        // Snapped so the line fills whole pixel rows and stays crisp.
+                        val y = floor(checkRowStrikeY(result.getLineBaseline(line), fontSizePx)) + thickness / 2f
+                        drawLine(
+                            color = textColor,
+                            start = Offset(result.getLineLeft(line), y),
+                            end = Offset(result.getLineRight(line), y),
+                            strokeWidth = thickness,
+                        )
+                    }
+                },
         )
     }
 }

@@ -2,7 +2,6 @@ package hu.toliver.matutine.ui.components
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.theme.FrostDark
@@ -12,6 +11,8 @@ import hu.toliver.matutine.ui.theme.MatutineColors
 import hu.toliver.matutine.ui.theme.MatutineMotion
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /** Pins the task row of spec section 3.4 and the row wash and bleed shared with the switch and the summary row. */
@@ -67,8 +68,31 @@ class CheckRowTest {
             assertEquals(c.ink2, checkRowTextColor(c, checked = true, enabled = true))
             assertEquals(c.ink2, checkRowTextColor(c, checked = false, enabled = false))
         }
-        assertEquals(TextDecoration.LineThrough, checkRowTextDecoration(checked = true))
-        assertEquals(TextDecoration.None, checkRowTextDecoration(checked = false))
+        assertTrue(checkRowIsStruck(checked = true))
+        assertFalse(checkRowIsStruck(checked = false))
+    }
+
+    @Test
+    fun theStrikeIsDrawnInTheTextColourOfTheLiveTheme() {
+        // The row draws the strike from checkRowTextColor on every composition, so it follows a
+        // Light and Dark switch; the colour of the two themes differs, so a stale one would show.
+        for (c in themes) {
+            assertEquals(c.ink2, checkRowTextColor(c, checked = true, enabled = true))
+            assertEquals(c.ink2, checkRowTextColor(c, checked = true, enabled = false))
+        }
+        assertNotEquals(
+            checkRowTextColor(FrostLight, checked = true, enabled = true),
+            checkRowTextColor(FrostDark, checked = true, enabled = true),
+        )
+    }
+
+    @Test
+    fun theStrikeIs1dpAndRunsThroughTheMiddleOfTheXHeight() {
+        assertEquals(1.dp, CheckRowStrikeThickness)
+        // A 20px font has a 10px x-height; the middle is 5px above the baseline.
+        assertEquals(95f, checkRowStrikeY(baseline = 100f, fontSizePx = 20f))
+        // A second line, one line lower, is struck one line lower.
+        assertEquals(120f - 5f, checkRowStrikeY(baseline = 120f, fontSizePx = 20f))
     }
 
     @Test
