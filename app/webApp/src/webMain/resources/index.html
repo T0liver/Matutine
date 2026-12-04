@@ -4,29 +4,30 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Matutine</title>
+    <meta name="color-scheme" content="light dark">
+    <link type="text/css" rel="stylesheet" href="tokens.css">
     <link type="text/css" rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div id="matutine-boot" class="matutine-boot">
-    <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 50 50" role="presentation" aria-hidden="true">
-        <circle cx="25" cy="25" r="20" stroke="#ccc" stroke-width="4" fill="none"/>
-        <circle cx="25" cy="25" r="20" stroke="#333" stroke-width="4" fill="none" stroke-linecap="round"
-                stroke-dasharray="90 125">
-            <animateTransform attributeName="transform" type="rotate" from="0 25 25" to="360 25 25" dur="1s"
-                              repeatCount="indefinite"/>
-        </circle>
+    <svg class="matutine-boot-spinner" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="presentation" aria-hidden="true">
+        <circle class="matutine-boot-track" cx="12" cy="12" r="10"/>
+        <circle class="matutine-boot-arc" cx="12" cy="12" r="10"/>
     </svg>
 </div>
 <script type="application/json" id="matutine-bootstrap-token"></script>
 <textarea id="matutine-bootstrap-edition" hidden aria-hidden="true" tabindex="-1"></textarea>
 <section id="matutine-token-gate" class="matutine-token-gate" hidden>
-    <form id="matutine-token-form" class="matutine-token-form">
-        <label class="matutine-token-label" for="matutine-token-input">Token</label>
-        <input id="matutine-token-input" class="matutine-token-input" name="token" type="text"
-               autocomplete="off" spellcheck="false"/>
-        <p id="matutine-token-error" class="matutine-token-error" hidden></p>
-        <button id="matutine-token-continue" class="matutine-token-continue" type="submit">Continue</button>
-    </form>
+    <div class="matutine-token-column">
+        <p class="matutine-token-title" aria-hidden="true">Matutine</p>
+        <form id="matutine-token-form" class="matutine-token-form">
+            <label class="matutine-token-label" for="matutine-token-input">Token</label>
+            <input id="matutine-token-input" class="matutine-token-input" name="token" type="text"
+                   autocomplete="off" spellcheck="false"/>
+            <p id="matutine-token-error" class="matutine-token-error" role="alert" hidden></p>
+            <button id="matutine-token-continue" class="matutine-token-continue" type="submit">Continue</button>
+        </form>
+    </div>
 </section>
 <script>
 (function () {

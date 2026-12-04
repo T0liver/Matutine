@@ -1,0 +1,53 @@
+/*
+ * The Frost colour tokens of the First Light design (DESIGN.md, Colors), as CSS custom
+ * properties for the token gate and the boot spinner.
+ *
+ * These values mirror ui/theme/MatutineColors.kt (FrostLight and FrostDark). WebTokensTest in
+ * app/shared fails if any value here differs from that file. Change the Kotlin file first, then
+ * copy the value here. Opaque colours are #RRGGBB, colours with alpha are #RRGGBBAA.
+ */
+:root {
+    color-scheme: light;
+    --bg: #F6FAFD;
+    --surface-lowest: #FDFEFF;
+    --surface-low: #F0F4F9;
+    --surf: #E9EEF5;
+    --field: #FDFEFF;
+    --pop: #FDFEFF;
+    --key: #E0E7EE;
+    --press: #DDE4EA;
+    --glide: #E2EDFA;
+    --rule: #DBE0E7;
+    --border: #7A8188;
+    --ink: #13181D;
+    --ink2: #525960;
+    --sig: #BA3B14;
+    --on-sig: #FFFBF9;
+    --sel: #FCCABD;
+    --shade: #262F381F;
+    --scrim: #13181D52;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+        --bg: #0D1115;
+        --surface-lowest: #090D10;
+        --surface-low: #121519;
+        --surf: #181C21;
+        --field: #121519;
+        --pop: #1E2227;
+        --key: #23282E;
+        --press: #23282E;
+        --glide: #222B35;
+        --rule: #2C3136;
+        --border: #6C7279;
+        --ink: #EAEDF1;
+        --ink2: #AFB5BB;
+        --sig: #EE6B47;
+        --on-sig: #280C05;
+        --sel: #5C2E22;
+        --shade: #00000080;
+        --scrim: #00000099;
+    }
+}

@@ -75,3 +75,10 @@ kotlin {
 dependencies {
     androidRuntimeClasspath(libs.compose.uiTooling)
 }
+
+// WebTokensTest reads the web token gate's CSS, so editing it must rerun the test.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    inputs.dir(rootProject.layout.projectDirectory.dir("app/webApp/src/webMain/resources"))
+        .withPropertyName("webResources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

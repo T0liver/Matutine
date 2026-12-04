@@ -1,14 +1,79 @@
+/*
+ * The token gate and the boot spinner (ux-redesign-spec 4.7 and 4.8).
+ * Colours come from tokens.css. No colour literal belongs in this file.
+ */
+
+@font-face {
+    font-family: "Newsreader";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/newsreader_semibold.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "Schibsted Grotesk";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/schibsted_grotesk_regular.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "Schibsted Grotesk";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("fonts/schibsted_grotesk_medium.ttf") format("truetype");
+}
+
+@font-face {
+    font-family: "Schibsted Grotesk";
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url("fonts/schibsted_grotesk_semibold.ttf") format("truetype");
+}
+
+:root {
+    --control-height: 48px;
+    --ease-fast: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Pointer-sized controls from the Expanded width class (840px) up. */
+@media (min-width: 840px) {
+    :root {
+        --control-height: 42px;
+    }
+}
+
+/* An author display value would otherwise defeat the hidden attribute. */
+[hidden] {
+    display: none !important;
+}
+
 html, body {
     width: 100%;
     height: 100%;
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background: #efebe3;
-    color: #1a1612;
-    font-family: "Source Serif 4", Georgia, "Times New Roman", serif;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Schibsted Grotesk", system-ui, sans-serif;
 }
 
+::selection {
+    background: var(--sel);
+    color: var(--ink);
+}
+
+:focus-visible {
+    outline: 2px solid var(--sig);
+    outline-offset: 2px;
+}
+
+/* Boot spinner: a 24px arc on a rule track, turning once in 1.1s. */
 .matutine-boot {
     display: flex;
     width: 100%;
@@ -17,57 +82,179 @@ html, body {
     justify-content: center;
 }
 
+.matutine-boot-spinner {
+    width: 24px;
+    height: 24px;
+    animation: matutine-spin 1.1s linear infinite;
+}
+
+.matutine-boot-track,
+.matutine-boot-arc {
+    fill: none;
+    stroke-width: 2.5;
+}
+
+.matutine-boot-track {
+    stroke: var(--rule);
+}
+
+.matutine-boot-arc {
+    stroke: var(--ink2);
+    stroke-linecap: round;
+    stroke-dasharray: 16 47;
+}
+
+@keyframes matutine-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/*
+ * Token gate. Below 600px: one full-width column with 16px gutters, from the top.
+ * From 600px: a 400px column centered in the window. Auto margins keep the column reachable
+ * when the window is shorter than the gate.
+ */
 .matutine-token-gate {
     box-sizing: border-box;
+    display: flex;
     width: 100%;
-    min-height: 100%;
-    padding: 24px;
-    background: #efebe3;
+    height: 100%;
+    padding: 64px 16px 16px;
+    overflow-y: auto;
+    background: var(--bg);
+}
+
+.matutine-token-column {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto auto;
+}
+
+@media (min-width: 600px) {
+    .matutine-token-gate {
+        padding: 24px;
+    }
+
+    .matutine-token-column {
+        margin: auto;
+    }
+}
+
+@media (max-width: 599px) {
+    .matutine-token-column {
+        max-width: none;
+    }
+}
+
+.matutine-token-title {
+    margin: 0 0 32px;
+    font: 600 22px/28px "Newsreader", Georgia, serif;
+    letter-spacing: -0.01em;
+    color: var(--ink);
 }
 
 .matutine-token-form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    max-width: 100%;
     margin: 0;
 }
 
 .matutine-token-label {
-    font-size: 1rem;
+    margin-bottom: 8px;
+    font: 500 14px/20px "Schibsted Grotesk", system-ui, sans-serif;
+    color: var(--ink);
 }
 
 .matutine-token-input {
     box-sizing: border-box;
     width: 100%;
-    min-height: 40px;
-    padding: 8px 12px;
-    border: 1px solid #1a1612;
-    border-radius: 2px;
-    background: #fffcf6;
-    color: #1a1612;
-    font: inherit;
+    height: var(--control-height);
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--field);
+    color: var(--ink);
+    caret-color: var(--sig);
+    font: 400 16px/24px "Schibsted Grotesk", system-ui, sans-serif;
+    transition: border-color 150ms var(--ease-fast), box-shadow 150ms var(--ease-fast);
+}
+
+/* The field's own focus is an ink edge and a 1px inner ring, not the signal outline. */
+.matutine-token-input:focus,
+.matutine-token-input:focus-visible {
+    border-color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--ink);
+    outline: none;
 }
 
 .matutine-token-error {
-    margin: 0;
-    color: #8b1e1e;
-    font-size: 1rem;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 8px 0 0;
+    color: var(--sig);
+    font: 500 14px/20px "Schibsted Grotesk", system-ui, sans-serif;
+}
+
+/* The alert icon of MatutineIcons, drawn as a mask so the script's textContent keeps working. */
+.matutine-token-error::before {
+    content: "";
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 8v4M12 16h.01'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 8v4M12 16h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .matutine-token-continue {
-    align-self: flex-start;
-    min-height: 40px;
-    padding: 10px 16px;
+    box-sizing: border-box;
+    align-self: stretch;
+    height: var(--control-height);
+    margin-top: 24px;
+    padding: 0 16px;
     border: none;
-    border-radius: 2px;
-    background: #1a1612;
-    color: #f6f1e6;
-    font: 600 0.95rem system-ui, sans-serif;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--bg);
+    font: 600 15px/20px "Schibsted Grotesk", system-ui, sans-serif;
     cursor: pointer;
+    transition: background-color 150ms var(--ease-fast);
+}
+
+/* From Expanded the button is as wide as its label. */
+@media (min-width: 840px) {
+    .matutine-token-continue {
+        align-self: flex-start;
+    }
+}
+
+@media (hover: hover) {
+    .matutine-token-continue:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--bg) 14%, var(--ink));
+    }
 }
 
 .matutine-token-continue:disabled {
-    opacity: 0.6;
+    background: var(--rule);
+    color: var(--ink2);
     cursor: default;
+}
+
+/* Reduced motion: a static arc and no transitions. */
+@media (prefers-reduced-motion: reduce) {
+    .matutine-boot-spinner {
+        animation: none;
+    }
+
+    .matutine-token-input,
+    .matutine-token-continue {
+        transition: none;
+    }
 }
