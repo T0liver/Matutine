@@ -42,13 +42,23 @@ object EditionTranscript {
 
     fun apply(base: Edition, text: String): Edition {
         val parsed = parse(text)
+        var hasLead = false
         return base.copy(
             mastheadName = parsed.mastheadName,
             dateLine = parsed.dateLine,
             isSample = parsed.isSample,
             briefing = parsed.briefing,
             stories = parsed.stories.mapIndexed { index, story ->
-                story.copy(rank = rankForSourceOrder(index))
+                val slot = base.stories.getOrNull(index)?.rank ?: StoryRank.note
+                val rank = when {
+                    slot != StoryRank.lead -> slot
+                    !hasLead -> {
+                        hasLead = true
+                        StoryRank.lead
+                    }
+                    else -> StoryRank.secondary
+                }
+                story.copy(rank = rank)
             },
             events = parsed.events,
             tasks = parsed.tasks,
