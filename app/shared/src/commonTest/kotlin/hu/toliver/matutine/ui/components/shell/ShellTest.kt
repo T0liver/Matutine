@@ -1,9 +1,13 @@
 package hu.toliver.matutine.ui.components.shell
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.components.KeyShortcut
+import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.MatutineMotion
 import hu.toliver.matutine.ui.theme.WidthClass
@@ -103,6 +107,81 @@ class ShellTest {
     @Test
     fun theContentEndsWith80dpOfPaper() {
         assertEquals(80.dp, ShellBottomPadding)
+    }
+
+    // endregion
+
+    // region More actions
+
+    private fun action(label: String, busy: Boolean = false) =
+        MenuAction(label = label, icon = MatutineIcons.Refresh, onClick = {}, busy = busy)
+
+    @Test
+    fun compactOpensASheetAndTheWiderClassesOpenAMenu() {
+        assertEquals(MoreSurface.Sheet, moreSurfaceFor(WidthClass.Compact))
+        assertEquals(MoreSurface.Menu, moreSurfaceFor(WidthClass.Medium))
+        assertEquals(MoreSurface.Menu, moreSurfaceFor(WidthClass.Expanded))
+    }
+
+    @Test
+    fun theMoreButtonIsHiddenWhenThereAreNoActions() {
+        assertFalse(moreActionsShown(emptyList()))
+        assertTrue(moreActionsShown(listOf(action("Interests"))))
+    }
+
+    @Test
+    fun aMenuActionIsNotBusyAndHasNoShortcutUnlessGivenOne() {
+        val plain = action("Interests")
+        assertFalse(plain.busy)
+        assertNull(plain.shortcut)
+    }
+
+    @Test
+    fun theSheetRowsAre56dpAndTheMenuItemsAre44dpWithAPointerAnd48dpOnTouch() {
+        assertEquals(56.dp, MoreSheetRowHeight)
+        assertEquals(48.dp, moreMenuItemHeight(InputKind.Touch))
+        assertEquals(44.dp, moreMenuItemHeight(InputKind.Pointer))
+    }
+
+    @Test
+    fun theSheetHasA32By4dpHandleAnd20dpIcons() {
+        assertEquals(32.dp, MoreHandleWidth)
+        assertEquals(4.dp, MoreHandleHeight)
+        assertEquals(20.dp, MoreIconSize)
+        assertEquals(6.dp, MoreMenuPadding)
+    }
+
+    @Test
+    fun theSheetIsRoundedAt20dpOnTopAndSquareAtTheBottom() {
+        val shape = moreSheetShape() as CornerBasedShape
+        val size = Size(400f, 300f)
+        val density = Density(1f)
+        assertEquals(20f, shape.topStart.toPx(size, density))
+        assertEquals(20f, shape.topEnd.toPx(size, density))
+        assertEquals(0f, shape.bottomStart.toPx(size, density))
+        assertEquals(0f, shape.bottomEnd.toPx(size, density))
+    }
+
+    @Test
+    fun aRowIsActiveUnderAPointerOrWithFocusButNotOnTouchOrWhileBusy() {
+        // Pointer: hover, press and focus all wash the row.
+        assertTrue(moreRowActive(pressable = true, hovered = true, focused = false, pressed = false, inputKind = InputKind.Pointer))
+        assertTrue(moreRowActive(pressable = true, hovered = false, focused = false, pressed = true, inputKind = InputKind.Pointer))
+        assertTrue(moreRowActive(pressable = true, hovered = false, focused = true, pressed = false, inputKind = InputKind.Pointer))
+        // Touch: the ripple answers a press, so only focus washes the row.
+        assertFalse(moreRowActive(pressable = true, hovered = true, focused = false, pressed = true, inputKind = InputKind.Touch))
+        assertTrue(moreRowActive(pressable = true, hovered = false, focused = true, pressed = false, inputKind = InputKind.Touch))
+        // A busy row never reacts.
+        assertFalse(moreRowActive(pressable = false, hovered = true, focused = true, pressed = true, inputKind = InputKind.Pointer))
+        assertFalse(moreRowActive(pressable = true, hovered = false, focused = false, pressed = false, inputKind = InputKind.Pointer))
+    }
+
+    @Test
+    fun focusMovesToTheFirstActionThatCanBePressed() {
+        assertEquals(0, moreFirstFocusIndex(listOf(action("New edition now"), action("Interests"))))
+        assertEquals(1, moreFirstFocusIndex(listOf(action("New edition now", busy = true), action("Interests"))))
+        assertNull(moreFirstFocusIndex(listOf(action("New edition now", busy = true))))
+        assertNull(moreFirstFocusIndex(emptyList()))
     }
 
     // endregion

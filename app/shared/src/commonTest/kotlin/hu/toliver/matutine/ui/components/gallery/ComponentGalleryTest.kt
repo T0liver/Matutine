@@ -85,4 +85,15 @@ class ComponentGalleryTest {
     fun theIconSetTheGalleryDrawsHasTwentyThreeIcons() {
         assertEquals(23, MatutineIcons.all.size)
     }
+
+    @Test
+    fun theMoreSpecimenHasThreeSampleActionsThatReportTheirOwnLabel() {
+        val chosen = mutableListOf<String>()
+        val actions = galleryMoreActions { chosen += it }
+        assertEquals(3, actions.size)
+        assertTrue(actions.all { it.label.isNotBlank() })
+        assertEquals(actions.size, actions.map { it.label }.toSet().size)
+        actions.forEach { it.onClick() }
+        assertEquals(actions.map { it.label }, chosen)
+    }
 }

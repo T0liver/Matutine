@@ -74,6 +74,8 @@ import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
 import hu.toliver.matutine.ui.components.shell.FooterBar
+import hu.toliver.matutine.ui.components.shell.MenuAction
+import hu.toliver.matutine.ui.components.shell.MoreActions
 import hu.toliver.matutine.ui.components.shell.rememberDocked
 import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
@@ -814,6 +816,21 @@ internal fun galleryShellSpecimens(): List<GalleryShellSpecimen> =
         listOf(GalleryShellSpecimen(it, settings = false), GalleryShellSpecimen(it, settings = true))
     }
 
+/**
+ * The sample actions of the More specimens. They exist for the gallery only: no screen has
+ * secondary actions yet, so these are not the actions of any screen.
+ */
+internal fun galleryMoreActions(onChosen: (String) -> Unit = {}): List<MenuAction> = listOf(
+    MenuAction(
+        label = "New edition now",
+        icon = MatutineIcons.Refresh,
+        onClick = { onChosen("New edition now") },
+        shortcut = KeyShortcut(Key.N, ctrl = true, label = "Ctrl N"),
+    ),
+    MenuAction(label = "Interests", icon = MatutineIcons.Tag, onClick = { onChosen("Interests") }),
+    MenuAction(label = "Typewriter", icon = MatutineIcons.Keyboard, onClick = { onChosen("Typewriter") }),
+)
+
 /** Tall enough to scroll the docking name into the bar and to see the footer pinned. */
 private val ShellSpecimenHeight: Dp = 440.dp
 
@@ -836,6 +853,8 @@ private fun ShellSection() {
         color = MatutineTheme.colors.ink2,
     )
     Spacer(Modifier.height(Space.s4))
+    MoreSpecimens()
+    Spacer(Modifier.height(Space.s6))
     Column(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(Space.s6),
@@ -846,6 +865,27 @@ private fun ShellSection() {
             Specimen("$screen, ${specimen.widthClass.name} (${frame}dp)") {
                 ShellPreview(specimen)
             }
+        }
+    }
+}
+
+/** The More button on its own: a sheet at Compact, a menu anchored to the button at Medium and Expanded. */
+@Composable
+private fun MoreSpecimens() {
+    var chosen by remember { mutableStateOf("Nothing chosen yet.") }
+    val actions = galleryMoreActions { chosen = "Chose \"$it\"." }
+    Stack {
+        Specimen("MoreActions: a sheet at Compact, a menu at Medium and Expanded. Focus returns to the button.") {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s4), verticalAlignment = Alignment.CenterVertically) {
+                MoreActions(actions)
+                Text(chosen, style = MatutineTheme.type.meta, color = MatutineTheme.colors.ink2)
+            }
+        }
+        Specimen("MoreActions, one action busy") {
+            MoreActions(actions.mapIndexed { index, action -> if (index == 0) action.copy(busy = true) else action })
+        }
+        Specimen("MoreActions with no actions draws nothing") {
+            MoreActions(emptyList())
         }
     }
 }
@@ -887,7 +927,7 @@ private fun FrontPageShell() {
                         QuietButton("Settings", onClick = {}, icon = MatutineIcons.Sliders)
                     } else {
                         QuietButton("Settings", onClick = {}, icon = MatutineIcons.Sliders)
-                        AppIconButton(MatutineIcons.More, "More actions", onClick = {})
+                        MoreActions(galleryMoreActions())
                     }
                 },
             )
