@@ -27,6 +27,15 @@ class EditionLayoutTest {
     }
 
     @Test
+    fun calendarAndTasksAreTwoUpAtMediumFrom600dpOfContent() {
+        assertTrue(editionDayInTwoColumns(WidthClass.Medium, 600.dp))
+        assertTrue(editionDayInTwoColumns(WidthClass.Medium, 640.dp))
+        assertFalse(editionDayInTwoColumns(WidthClass.Medium, 599.dp))
+        assertFalse(editionDayInTwoColumns(WidthClass.Compact, 700.dp))
+        assertFalse(editionDayInTwoColumns(WidthClass.Expanded, 1000.dp))
+    }
+
+    @Test
     fun wideLayoutRequiresDesktopWidthAndNotForcedSingleColumn() {
         assertTrue(usesWideEditionLayout(960.dp, forceSingleColumn = false))
         assertTrue(usesWideEditionLayout(1200.dp, forceSingleColumn = false))

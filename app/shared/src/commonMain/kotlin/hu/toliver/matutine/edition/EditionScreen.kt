@@ -3,7 +3,6 @@ package hu.toliver.matutine.edition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -14,25 +13,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,16 +37,16 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import hu.toliver.matutine.browser.openUrl
 import hu.toliver.matutine.theme.EditionThemeColors
 import hu.toliver.matutine.theme.LocalMatutineEditionTypography
 import hu.toliver.matutine.theme.MatutineEditionTypography
+import hu.toliver.matutine.ui.components.AddField
+import hu.toliver.matutine.ui.components.CheckRow
 import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
+import hu.toliver.matutine.ui.components.SavedIndicator
 import hu.toliver.matutine.ui.components.NoticeUnderlineOffset
 import hu.toliver.matutine.ui.components.NoticeUnderlineThickness
 import hu.toliver.matutine.ui.components.EmptyStateView
@@ -66,6 +56,7 @@ import hu.toliver.matutine.ui.components.SectionHeader
 import hu.toliver.matutine.ui.components.SecondaryButton
 import hu.toliver.matutine.ui.components.paper.EditionChoice
 import hu.toliver.matutine.ui.components.paper.EditionSwitcher
+import hu.toliver.matutine.ui.components.paper.EventRow
 import hu.toliver.matutine.ui.components.paper.Masthead
 import hu.toliver.matutine.ui.components.paper.StatusLine
 import hu.toliver.matutine.ui.components.paper.StoryBlock
@@ -80,6 +71,7 @@ import hu.toliver.matutine.ui.components.shell.MoreActions
 import hu.toliver.matutine.ui.components.shell.ShellScope
 import hu.toliver.matutine.ui.components.shell.commandSourceOf
 import hu.toliver.matutine.ui.components.shell.rememberDocked
+import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
@@ -236,6 +228,23 @@ private const val NEW_EDITION_NOW_LABEL = "New edition now"
 private const val TYPEWRITER_LABEL = "Typewriter"
 private const val INTERESTS_LABEL = "Interests"
 private const val BRIEFING_LABEL = "Briefing"
+private const val CALENDAR_LABEL = "Calendar"
+private const val TASKS_LABEL = "Tasks"
+private const val ADD_A_TASK_LABEL = "Add a task"
+private const val ADD_TASK_DESCRIPTION = "Add task"
+
+/** The two day columns at Medium are 40dp apart, as the story columns are. */
+private val EditionDayColumnGap: Dp = Space.s10
+
+/** The rail stays 16dp below the bar while the stories scroll. */
+private val EditionRailStickyInset: Dp = Space.s4
+
+/**
+ * Whether Calendar and Tasks take two columns under the stories: at Medium, when the content is
+ * at least 600dp wide ([EditionTwoColumnMinWidth]). Expanded draws the rail instead, and Compact stacks them.
+ */
+internal fun editionDayInTwoColumns(widthClass: WidthClass, contentWidth: Dp): Boolean =
+    widthClass == WidthClass.Medium && contentWidth >= EditionTwoColumnMinWidth
 private const val MORNING_EDITION_LABEL = "Today's morning edition"
 
 /**
@@ -447,23 +456,44 @@ private fun ShellScope.EditionContent(
                 onOpenCalendarPermission = onOpenCalendarPermission,
                 tasksReadOnly = tasksReadOnly,
                 lightEdit = lightEdit,
-                typography = typography,
             )
         } else {
             MainColumn(edition, twoColumns = false, lightEdit = lightEdit)
-            CalendarBlock(edition.events, calendarPermissionOff, onOpenCalendarPermission, typography, lightEdit)
-            TaskBlock(
-                tasks = edition.tasks,
-                taskSaved = taskSaved,
-                onToggleTask = onToggleTask,
-                onAddTask = onAddTask,
-                tasksReadOnly = tasksReadOnly,
-                typography = typography,
-            )
+            // Under the stories: two columns from 600dp of content, one under the other below it.
+            val dayBlocks: @Composable (Modifier) -> Unit = { blockModifier ->
+                CalendarBlock(
+                    events = edition.events,
+                    calendarPermissionOff = calendarPermissionOff,
+                    onOpenCalendarPermission = onOpenCalendarPermission,
+                    lightEdit = lightEdit,
+                    modifier = blockModifier,
+                )
+                TasksBlock(
+                    tasks = edition.tasks,
+                    taskSaved = taskSaved,
+                    onToggleTask = onToggleTask,
+                    onAddTask = onAddTask,
+                    tasksReadOnly = tasksReadOnly,
+                    modifier = blockModifier,
+                )
+            }
+            if (editionDayInTwoColumns(widthClass, contentWidth)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EditionDayColumnGap),
+                ) { dayBlocks(Modifier.weight(1f)) }
+            } else {
+                Column(modifier = Modifier.fillMaxWidth()) { dayBlocks(Modifier) }
+            }
         }
     }
 }
 
+/**
+ * The wide body: the main column and the rail 64dp apart (the gap is space, there is no divider).
+ * The rail holds Calendar then Tasks and stays in view while the stories scroll, when it is
+ * shorter than the window.
+ */
 @Composable
 private fun ShellScope.WideEditionBody(
     edition: Edition,
@@ -474,37 +504,32 @@ private fun ShellScope.WideEditionBody(
     onOpenCalendarPermission: () -> Unit,
     tasksReadOnly: Boolean,
     lightEdit: LightEditHooks?,
-    typography: MatutineEditionTypography,
 ) {
     val wideWindow = rememberIsWide()
     val railWidth = editionRailWidth(wideWindow)
     val twoColumns = editionStoriesInTwoColumns(wideWindow, editionMainColumnWidth(contentWidth, railWidth))
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(Space.s8),
+        horizontalArrangement = Arrangement.spacedBy(EditionRailGap),
     ) {
         Column(
             modifier = Modifier.weight(1f),
         ) {
             MainColumn(edition, twoColumns, lightEdit)
         }
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
-            thickness = 1.dp,
-            color = EditionThemeColors.current.rule,
-        )
-        Column(
-            modifier = Modifier.width(railWidth),
-            verticalArrangement = Arrangement.spacedBy(Space.s4),
-        ) {
-            CalendarBlock(edition.events, calendarPermissionOff, onOpenCalendarPermission, typography, lightEdit)
-            TaskBlock(
+        Column(modifier = Modifier.width(railWidth).stickyInScroll(scrollState, EditionRailStickyInset)) {
+            CalendarBlock(
+                events = edition.events,
+                calendarPermissionOff = calendarPermissionOff,
+                onOpenCalendarPermission = onOpenCalendarPermission,
+                lightEdit = lightEdit,
+            )
+            TasksBlock(
                 tasks = edition.tasks,
                 taskSaved = taskSaved,
                 onToggleTask = onToggleTask,
                 onAddTask = onAddTask,
                 tasksReadOnly = tasksReadOnly,
-                typography = typography,
             )
         }
     }
@@ -514,7 +539,7 @@ private fun ShellScope.WideEditionBody(
 private fun LightEditStatusRow(lightEdit: LightEditHooks, typography: MatutineEditionTypography) {
     if (lightEdit.error != null) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(Space.s4),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -620,192 +645,101 @@ private fun StoryItem(story: EditionStory, index: Int, lightEdit: LightEditHooks
     StoryBlock(story = story, onOpen = onOpen, lightEdit = lightEdit, storyIndex = index)
 }
 
+/**
+ * Calendar: the section heading, the permission button when the calendar is off, then one
+ * [EventRow] per event under hairlines, or "No events today.".
+ */
 @Composable
 private fun CalendarBlock(
     events: List<EditionEvent>,
     calendarPermissionOff: Boolean,
     onOpenCalendarPermission: () -> Unit,
-    typography: MatutineEditionTypography,
     lightEdit: LightEditHooks?,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Calendar", typography)
+    Column(modifier = modifier) {
+        SectionHeader(CALENDAR_LABEL)
         if (calendarPermissionOff) {
-            TextButton(
+            QuietButton(
+                text = EditionCopy.CALENDAR_PERMISSION_OFF,
                 onClick = onOpenCalendarPermission,
-                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                colors = ButtonDefaults.textButtonColors(contentColor = EditionThemeColors.current.ink),
-            ) {
-                Text(
-                    text = EditionCopy.CALENDAR_PERMISSION_OFF,
-                    style = typography.body.copy(color = EditionThemeColors.current.ink),
-                )
-            }
+                icon = MatutineIcons.Chevron,
+            )
         }
         if (events.isEmpty()) {
-            Text(text = EditionCopy.NO_EVENTS, style = typography.body)
+            EmptyStateView(message = EditionCopy.NO_EVENTS)
         } else {
             events.forEachIndexed { index, event ->
-                if (index > 0) {
-                    Spacer(Modifier.height(8.dp))
-                    HairlineDivider()
-                    Spacer(Modifier.height(8.dp))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (lightEdit != null) {
-                        LightEditLine(
-                            text = event.title,
-                            style = typography.body,
-                            resetKey = lightEdit.resetKey,
-                            onCommit = { lightEdit.onCommit(LightEditField.EventTitle(index), it) },
-                        )
-                        LightEditLine(
-                            text = event.timeLabel,
-                            style = typography.meta,
-                            resetKey = lightEdit.resetKey,
-                            onCommit = { lightEdit.onCommit(LightEditField.EventTime(index), it) },
-                        )
-                    } else {
-                        Text(text = event.title, style = typography.body)
-                        Text(text = event.timeLabel, style = typography.meta)
-                    }
-                }
+                if (index > 0) Hairline()
+                EventRow(
+                    time = event.timeLabel,
+                    title = event.title,
+                    timeSlot = lightEdit?.let { hooks ->
+                        { text, style ->
+                            LightEditLine(
+                                text = text,
+                                style = style,
+                                resetKey = hooks.resetKey,
+                                onCommit = { hooks.onCommit(LightEditField.EventTime(index), it) },
+                            )
+                        }
+                    },
+                    titleSlot = lightEdit?.let { hooks ->
+                        { text, style ->
+                            LightEditLine(
+                                text = text,
+                                style = style,
+                                resetKey = hooks.resetKey,
+                                onCommit = { hooks.onCommit(LightEditField.EventTitle(index), it) },
+                            )
+                        }
+                    },
+                )
             }
         }
     }
 }
 
+/**
+ * Tasks: the section heading with "Saved." after a save, one [CheckRow] per task (disabled when
+ * [tasksReadOnly]) or "No tasks yet.", and the add field unless [tasksReadOnly].
+ */
 @Composable
-private fun TaskBlock(
+private fun TasksBlock(
     tasks: List<EditionTask>,
     taskSaved: Boolean,
     onToggleTask: (Int) -> Unit,
     onAddTask: (String) -> Unit,
     tasksReadOnly: Boolean,
-    typography: MatutineEditionTypography,
+    modifier: Modifier = Modifier,
 ) {
-    var draft by remember { mutableStateOf("") }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Tasks", typography)
+    Column(modifier = modifier) {
+        SectionHeader(
+            TASKS_LABEL,
+            trailing = { SavedIndicator(visible = taskSaved, eventKey = tasks) },
+        )
         if (tasks.isEmpty()) {
-            Text(text = EditionCopy.NO_TASKS, style = typography.body)
+            EmptyStateView(message = EditionCopy.NO_TASKS)
         } else {
             tasks.forEachIndexed { index, task ->
-                TaskRow(
-                    task,
-                    typography,
-                    onToggle = { onToggleTask(index) },
-                    readOnly = tasksReadOnly,
+                CheckRow(
+                    text = task.title,
+                    checked = task.completed,
+                    onCheckedChange = { onToggleTask(index) },
+                    enabled = !tasksReadOnly,
                 )
             }
         }
         if (!tasksReadOnly) {
-            TaskAddLine(
-                value = draft,
-                onValueChange = { draft = it },
-                onConfirm = {
-                    onAddTask(draft)
-                    draft = ""
+            AddField(
+                label = ADD_A_TASK_LABEL,
+                addContentDescription = ADD_TASK_DESCRIPTION,
+                onAdd = { title ->
+                    onAddTask(title)
+                    true
                 },
-                typography = typography,
+                modifier = Modifier.padding(top = Space.s3),
             )
         }
-        if (taskSaved) {
-            Text(text = EditionCopy.SAVED, style = typography.meta)
-        }
     }
-}
-
-@Composable
-private fun TaskAddLine(
-    value: String,
-    onValueChange: (String) -> Unit,
-    onConfirm: () -> Unit,
-    typography: MatutineEditionTypography,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = chromeControlMinHeight()),
-        textStyle = typography.body.copy(color = EditionThemeColors.current.ink),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onConfirm() }),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = EditionThemeColors.current.ink,
-            unfocusedTextColor = EditionThemeColors.current.ink,
-            focusedContainerColor = EditionThemeColors.current.paper,
-            unfocusedContainerColor = EditionThemeColors.current.paper,
-            focusedBorderColor = EditionThemeColors.current.ink,
-            unfocusedBorderColor = EditionThemeColors.current.rule,
-            cursorColor = EditionThemeColors.current.ink,
-        ),
-        shape = RoundedCornerShape(0.dp),
-    )
-}
-
-@Composable
-private fun TaskRow(
-    task: EditionTask,
-    typography: MatutineEditionTypography,
-    onToggle: () -> Unit,
-    readOnly: Boolean,
-) {
-    val touchTarget = if (LocalInputKind.current == InputKind.Touch) {
-        Modifier.minimumInteractiveComponentSize()
-    } else {
-        Modifier
-    }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .padding(vertical = 4.dp)
-            .then(touchTarget)
-            .then(
-                if (readOnly) {
-                    Modifier
-                } else {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onToggle,
-                    )
-                },
-            ),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(16.dp)
-                .border(1.dp, EditionThemeColors.current.ink, RoundedCornerShape(0.dp))
-                .then(
-                    if (task.completed) {
-                        Modifier.background(EditionThemeColors.current.ink)
-                    } else {
-                        Modifier
-                    },
-                ),
-        )
-        val titleStyle = if (task.completed) {
-            typography.body.copy(textDecoration = TextDecoration.LineThrough)
-        } else {
-            typography.body
-        }
-        Text(text = task.title, style = titleStyle)
-    }
-}
-
-@Composable
-private fun SectionLabel(label: String, typography: MatutineEditionTypography) {
-    Text(
-        text = label.uppercase(),
-        style = typography.kicker,
-    )
-}
-
-@Composable
-private fun HairlineDivider() {
-    HorizontalDivider(thickness = 1.dp, color = EditionThemeColors.current.rule)
 }
