@@ -1,5 +1,7 @@
 package hu.toliver.matutine
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -8,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -43,14 +46,26 @@ import hu.toliver.matutine.settings.showsNotificationTimeRow
 import hu.toliver.matutine.settings.showsServerLinkSettings
 import hu.toliver.matutine.settings.writeDeviceServerLink
 import hu.toliver.matutine.store.FileEditionStore
-import hu.toliver.matutine.theme.MatutineTheme
-import hu.toliver.matutine.theme.resolveEditionTheme
+import hu.toliver.matutine.ui.components.shell.PlatformBackHandler
+import hu.toliver.matutine.ui.theme.MatutineTheme
+import hu.toliver.matutine.ui.theme.ThemeMode
 
-private sealed interface MatutineScreen {
+internal sealed interface MatutineScreen {
     data object Edition : MatutineScreen
     data object Settings : MatutineScreen
     data object Typewriter : MatutineScreen
     data class Interests(val returnToSettings: Boolean) : MatutineScreen
+}
+
+/**
+ * Where Back goes from this screen: Settings to the edition, Interests to Settings or the edition
+ * by `returnToSettings`. The edition has none (the system closes the app) and neither has the
+ * typewriter, which Desktop leaves with Escape.
+ */
+internal fun MatutineScreen.backTarget(): MatutineScreen? = when (this) {
+    MatutineScreen.Edition, MatutineScreen.Typewriter -> null
+    MatutineScreen.Settings -> MatutineScreen.Edition
+    is MatutineScreen.Interests -> if (returnToSettings) MatutineScreen.Settings else MatutineScreen.Edition
 }
 
 class WindowFlush {
@@ -135,135 +150,133 @@ fun MatutineApp(
     val ready = viewModel.state as? EditionUiState.Ready
     val paperSettings = showsAndroidPaperCustomization()
     val settingsVisibility = phoneSettingsVisibility(serverLink != null)
-    MatutineTheme(editionColors = resolveEditionTheme(viewModel.editionTheme)) {
-        when (val current = screen) {
-            MatutineScreen.Settings -> SettingsScreen(
-                feedUrl = viewModel.feedUrl,
-                onFeedUrlChange = viewModel::updateFeedUrl,
-                feedError = viewModel.feedFieldError,
-                onSaveFeed = viewModel::saveFeed,
-                calendarUrl = viewModel.calendarUrl,
-                onCalendarUrlChange = viewModel::updateCalendarUrl,
-                calendarError = viewModel.calendarFieldError,
-                onSaveCalendar = viewModel::saveCalendar,
-                calDavUrl = viewModel.calDavUrl,
-                onCalDavUrlChange = viewModel::updateCalDavUrl,
-                calDavUsername = viewModel.calDavUsername,
-                onCalDavUsernameChange = viewModel::updateCalDavUsername,
-                calDavPassword = viewModel.calDavPassword,
-                onCalDavPasswordChange = viewModel::updateCalDavPassword,
-                calDavError = viewModel.calDavFieldError,
-                onSaveCalDav = viewModel::saveCalDav,
-                geminiKey = viewModel.geminiKey,
-                onGeminiKeyChange = viewModel::updateGeminiKey,
-                onSaveGeminiKey = viewModel::saveGeminiKey,
-                onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = true) },
-                onGenerate = {
-                    viewModel.generate()
-                    screen = MatutineScreen.Edition
-                },
-                onBack = { screen = MatutineScreen.Edition },
-                notificationTime = if (showsNotificationTimeRow()) viewModel.notificationTime else null,
-                onNotificationTimeChange = if (showsNotificationTimeRow()) viewModel::updateNotificationTime else null,
-                notificationTimeError = if (showsNotificationTimeRow()) viewModel.notificationTimeError else null,
-                onSaveNotificationTime = if (showsNotificationTimeRow()) viewModel::saveNotificationTime else null,
-                notificationBody = if (paperSettings) viewModel.notificationBody else null,
-                onNotificationBodyChange = if (paperSettings) viewModel::updateNotificationBody else null,
-                onSaveNotificationBody = if (paperSettings) viewModel::saveNotificationBody else null,
-                editionThemeId = if (paperSettings) viewModel.editionTheme else null,
-                onEditionThemeSelect = if (paperSettings) viewModel::saveEditionTheme else null,
-                editionLayoutId = if (paperSettings) viewModel.editionLayout else null,
-                onEditionLayoutSelect = if (paperSettings) viewModel::saveEditionLayout else null,
-                showServerLink = showsServerLinkSettings(),
-                serverBaseUrl = serverBaseUrl,
-                onServerBaseUrlChange = {
-                    serverAddressError = null
-                    serverBaseUrl = it
-                },
-                serverToken = serverToken,
-                onServerTokenChange = { serverToken = it },
-                serverAddressError = serverAddressError,
-                onSaveServer = {
-                    val normalized = normalizeServerBaseUrl(serverBaseUrl)
-                    if (normalized == null) {
-                        serverAddressError = SERVER_ADDRESS_NEEDS_HTTP
-                    } else {
-                        writeDeviceServerLink(dataRoot, ServerLink(baseUrl = normalized, token = serverToken))
+    val goBack: () -> Unit = { screen.backTarget()?.let { screen = it } }
+    PlatformBackHandler(enabled = screen.backTarget() != null, onBack = goBack)
+    MatutineTheme(ThemeMode.fromId(viewModel.editionTheme)) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            when (val current = screen) {
+                MatutineScreen.Settings -> SettingsScreen(
+                    feedUrl = viewModel.feedUrl,
+                    onFeedUrlChange = viewModel::updateFeedUrl,
+                    feedError = viewModel.feedFieldError,
+                    onSaveFeed = viewModel::saveFeed,
+                    calendarUrl = viewModel.calendarUrl,
+                    onCalendarUrlChange = viewModel::updateCalendarUrl,
+                    calendarError = viewModel.calendarFieldError,
+                    onSaveCalendar = viewModel::saveCalendar,
+                    calDavUrl = viewModel.calDavUrl,
+                    onCalDavUrlChange = viewModel::updateCalDavUrl,
+                    calDavUsername = viewModel.calDavUsername,
+                    onCalDavUsernameChange = viewModel::updateCalDavUsername,
+                    calDavPassword = viewModel.calDavPassword,
+                    onCalDavPasswordChange = viewModel::updateCalDavPassword,
+                    calDavError = viewModel.calDavFieldError,
+                    onSaveCalDav = viewModel::saveCalDav,
+                    geminiKey = viewModel.geminiKey,
+                    onGeminiKeyChange = viewModel::updateGeminiKey,
+                    onSaveGeminiKey = viewModel::saveGeminiKey,
+                    onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = true) },
+                    onGenerate = {
+                        viewModel.generate()
+                        screen = MatutineScreen.Edition
+                    },
+                    onBack = goBack,
+                    notificationTime = if (showsNotificationTimeRow()) viewModel.notificationTime else null,
+                    onNotificationTimeChange = if (showsNotificationTimeRow()) viewModel::updateNotificationTime else null,
+                    notificationTimeError = if (showsNotificationTimeRow()) viewModel.notificationTimeError else null,
+                    onSaveNotificationTime = if (showsNotificationTimeRow()) viewModel::saveNotificationTime else null,
+                    notificationBody = if (paperSettings) viewModel.notificationBody else null,
+                    onNotificationBodyChange = if (paperSettings) viewModel::updateNotificationBody else null,
+                    onSaveNotificationBody = if (paperSettings) viewModel::saveNotificationBody else null,
+                    editionThemeId = if (paperSettings) viewModel.editionTheme else null,
+                    onEditionThemeSelect = if (paperSettings) viewModel::saveEditionTheme else null,
+                    editionLayoutId = if (paperSettings) viewModel.editionLayout else null,
+                    onEditionLayoutSelect = if (paperSettings) viewModel::saveEditionLayout else null,
+                    showServerLink = showsServerLinkSettings(),
+                    serverBaseUrl = serverBaseUrl,
+                    onServerBaseUrlChange = {
                         serverAddressError = null
-                        serverRevision += 1
-                    }
-                },
-                onForgetServer = if (settingsVisibility.offerForgetServer) {
-                    {
-                        clearDeviceServerLink(dataRoot)
-                        serverAddressError = null
-                        serverRevision += 1
-                    }
-                } else {
-                    null
-                },
-                showSources = settingsVisibility.showSources,
-                showGeminiKey = settingsVisibility.showGeminiKey,
-                showInterests = settingsVisibility.showInterests,
-            )
-            is MatutineScreen.Interests -> InterestsScreen(
-                topics = viewModel.topics,
-                onSave = { topics ->
-                    if (viewModel.saveTopics(topics)) {
-                        screen = if (current.returnToSettings) {
-                            MatutineScreen.Settings
+                        serverBaseUrl = it
+                    },
+                    serverToken = serverToken,
+                    onServerTokenChange = { serverToken = it },
+                    serverAddressError = serverAddressError,
+                    onSaveServer = {
+                        val normalized = normalizeServerBaseUrl(serverBaseUrl)
+                        if (normalized == null) {
+                            serverAddressError = SERVER_ADDRESS_NEEDS_HTTP
                         } else {
-                            MatutineScreen.Edition
+                            writeDeviceServerLink(dataRoot, ServerLink(baseUrl = normalized, token = serverToken))
+                            serverAddressError = null
+                            serverRevision += 1
                         }
-                    }
-                },
-                onBack = {
-                    screen = if (current.returnToSettings) {
-                        MatutineScreen.Settings
+                    },
+                    onForgetServer = if (settingsVisibility.offerForgetServer) {
+                        {
+                            clearDeviceServerLink(dataRoot)
+                            serverAddressError = null
+                            serverRevision += 1
+                        }
                     } else {
-                        MatutineScreen.Edition
-                    }
-                },
-            )
-            MatutineScreen.Edition -> EditionScreen(
-                state = viewModel.state,
-                onRetrySample = viewModel::retrySample,
-                onOpenSettings = { screen = MatutineScreen.Settings },
-                showNoTopicLine = serverLink == null && ready?.let {
-                    showsNoTopicLine(it.edition.isSample, viewModel.topics)
-                } == true,
-                onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = false) },
-                onToggleTask = viewModel::toggleTask,
-                onAddTask = viewModel::addTask,
-                calendarPermissionOff = ready?.let {
-                    showsCalendarPermissionOff(it.edition.isSample, calendarPermissionOff)
-                } == true,
-                onOpenCalendarPermission = ::openCalendarPermissionSettings,
-                editionLayoutId = viewModel.editionLayout,
-                sameDayExtras = ready?.sameDayExtras.orEmpty(),
-                onNewEditionNow = viewModel::newEditionNow,
-                onOpenExtra = viewModel::openExtra,
-                onOpenMorning = viewModel::openMorning,
-                onOpenTypewriter = if (showsTypewriter() && ready != null) {
-                    {
-                        typewriterDraft = EditionTranscript.render(ready.edition)
-                        screen = MatutineScreen.Typewriter
-                    }
-                } else {
-                    null
-                },
-            )
-            MatutineScreen.Typewriter -> typewriter(
-                TypewriterPane(
-                    text = typewriterDraft,
-                    saved = viewModel.typewriterSaved,
-                    error = viewModel.typewriterError,
-                    onTextChange = { typewriterDraft = it },
-                    onPause = { viewModel.saveTypewriter(it) },
-                    onDiscard = { typewriterDraft = viewModel.discardTypewriter() },
-                    onEscape = { viewModel.escapeTypewriter(typewriterDraft) { screen = MatutineScreen.Edition } },
-                ),
-            )
+                        null
+                    },
+                    showSources = settingsVisibility.showSources,
+                    showGeminiKey = settingsVisibility.showGeminiKey,
+                    showInterests = settingsVisibility.showInterests,
+                )
+                is MatutineScreen.Interests -> InterestsScreen(
+                    topics = viewModel.topics,
+                    onSave = { topics ->
+                        if (viewModel.saveTopics(topics)) {
+                            screen = if (current.returnToSettings) {
+                                MatutineScreen.Settings
+                            } else {
+                                MatutineScreen.Edition
+                            }
+                        }
+                    },
+                    onBack = goBack,
+                )
+                MatutineScreen.Edition -> EditionScreen(
+                    state = viewModel.state,
+                    onRetrySample = viewModel::retrySample,
+                    onOpenSettings = { screen = MatutineScreen.Settings },
+                    showNoTopicLine = serverLink == null && ready?.let {
+                        showsNoTopicLine(it.edition.isSample, viewModel.topics)
+                    } == true,
+                    onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = false) },
+                    onToggleTask = viewModel::toggleTask,
+                    onAddTask = viewModel::addTask,
+                    calendarPermissionOff = ready?.let {
+                        showsCalendarPermissionOff(it.edition.isSample, calendarPermissionOff)
+                    } == true,
+                    onOpenCalendarPermission = ::openCalendarPermissionSettings,
+                    editionLayoutId = viewModel.editionLayout,
+                    sameDayExtras = ready?.sameDayExtras.orEmpty(),
+                    onNewEditionNow = viewModel::newEditionNow,
+                    onOpenExtra = viewModel::openExtra,
+                    onOpenMorning = viewModel::openMorning,
+                    onOpenTypewriter = if (showsTypewriter() && ready != null) {
+                        {
+                            typewriterDraft = EditionTranscript.render(ready.edition)
+                            screen = MatutineScreen.Typewriter
+                        }
+                    } else {
+                        null
+                    },
+                )
+                MatutineScreen.Typewriter -> typewriter(
+                    TypewriterPane(
+                        text = typewriterDraft,
+                        saved = viewModel.typewriterSaved,
+                        error = viewModel.typewriterError,
+                        onTextChange = { typewriterDraft = it },
+                        onPause = { viewModel.saveTypewriter(it) },
+                        onDiscard = { typewriterDraft = viewModel.discardTypewriter() },
+                        onEscape = { viewModel.escapeTypewriter(typewriterDraft) { screen = MatutineScreen.Edition } },
+                    ),
+                )
+            }
         }
     }
 }

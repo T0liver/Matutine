@@ -25,8 +25,9 @@ import hu.toliver.matutine.edition.decodeReaderSettings
 import hu.toliver.matutine.edition.webPaperGate
 import hu.toliver.matutine.settings.InterestsScreen
 import hu.toliver.matutine.theme.LocalMatutineEditionTypography
-import hu.toliver.matutine.theme.MatutineTheme
 import hu.toliver.matutine.theme.NewsprintColors
+import hu.toliver.matutine.ui.theme.MatutineTheme
+import hu.toliver.matutine.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
 
 private sealed interface WebPaperScreen {
@@ -101,92 +102,94 @@ fun ServerPaperApp(
             webEdition = WebEditionModel(typedToken, decision, scope)
         }
     }
-    MatutineTheme {
-        val paperModel = webEdition
-        val paper = paperModel?.edition ?: edition
-        if (paper == null || paperModel == null) {
-            OpeningPaperChrome()
-        } else {
-            when (screen) {
-                WebPaperScreen.Edition -> EditionScreen(
-                    state = EditionUiState.Ready(paper),
-                    onRetrySample = {},
-                    onOpenSettings = {},
-                    showNoTopicLine = !paper.isSample && adminTopics.isEmpty(),
-                    onOpenInterests = {},
-                    onToggleTask = paperModel::toggleTask,
-                    onAddTask = paperModel::addTask,
-                    readOnly = true,
-                    tasksReadOnly = false,
-                    onOpenAdmin = { screen = WebPaperScreen.Admin },
-                    lightEdit = LightEditHooks(
-                        saved = paperModel.lightEditSaved,
-                        error = paperModel.lightEditError,
-                        resetKey = paperModel.lightEditResetKey,
-                        onCommit = paperModel::commit,
-                        onDiscard = paperModel::discardLightEdit,
-                    ),
-                )
-                WebPaperScreen.Admin -> AdminScreen(
-                    feedUrls = admin.feedUrls,
-                    onFeedUrlChange = admin::updateFeedUrl,
-                    feedError = admin.feedFieldError,
-                    onSaveFeed = { scope.launch { admin.saveFeed() } },
-                    onAddFeed = admin::addFeed,
-                    onRemoveFeed = { index -> scope.launch { admin.removeFeed(index) } },
-                    calendarUrl = admin.calendarUrl,
-                    onCalendarUrlChange = admin::updateCalendarUrl,
-                    calendarError = admin.calendarFieldError,
-                    onSaveCalendar = { scope.launch { admin.saveCalendar() } },
-                    calDavUrl = admin.calDavUrl,
-                    onCalDavUrlChange = admin::updateCalDavUrl,
-                    calDavUsername = admin.calDavUsername,
-                    onCalDavUsernameChange = admin::updateCalDavUsername,
-                    calDavPassword = admin.calDavPassword,
-                    onCalDavPasswordChange = admin::updateCalDavPassword,
-                    calDavError = admin.calDavFieldError,
-                    onSaveCalDav = { scope.launch { admin.saveCalDav() } },
-                    generationTime = admin.generationTime,
-                    onGenerationTimeChange = admin::updateGenerationTime,
-                    generationTimeError = admin.generationTimeError,
-                    onSaveGenerationTime = { scope.launch { admin.saveGenerationTime() } },
-                    timezone = admin.timezone,
-                    onTimezoneChange = admin::updateTimezone,
-                    onSaveTimezone = { scope.launch { admin.saveTimezone() } },
-                    aiProvider = admin.aiProvider,
-                    geminiKey = admin.geminiKey,
-                    onGeminiKeyChange = admin::updateGeminiKey,
-                    onSaveGeminiKey = { scope.launch { admin.saveGeminiKey() } },
-                    sharedToken = admin.sharedToken,
-                    onSharedTokenChange = admin::updateSharedToken,
-                    onSaveSharedToken = { scope.launch { admin.saveSharedToken() } },
-                    onOpenInterests = { screen = WebPaperScreen.Interests },
-                    generating = admin.generating,
-                    onGenerate = {
-                        scope.launch {
-                            val next = admin.generateEdition()
-                            if (next != null) {
-                                edition = next
-                                paperModel.replaceEdition(next)
-                                adminTopics = admin.topics
-                                screen = WebPaperScreen.Edition
+    MatutineTheme(ThemeMode.System) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val paperModel = webEdition
+            val paper = paperModel?.edition ?: edition
+            if (paper == null || paperModel == null) {
+                OpeningPaperChrome()
+            } else {
+                when (screen) {
+                    WebPaperScreen.Edition -> EditionScreen(
+                        state = EditionUiState.Ready(paper),
+                        onRetrySample = {},
+                        onOpenSettings = {},
+                        showNoTopicLine = !paper.isSample && adminTopics.isEmpty(),
+                        onOpenInterests = {},
+                        onToggleTask = paperModel::toggleTask,
+                        onAddTask = paperModel::addTask,
+                        readOnly = true,
+                        tasksReadOnly = false,
+                        onOpenAdmin = { screen = WebPaperScreen.Admin },
+                        lightEdit = LightEditHooks(
+                            saved = paperModel.lightEditSaved,
+                            error = paperModel.lightEditError,
+                            resetKey = paperModel.lightEditResetKey,
+                            onCommit = paperModel::commit,
+                            onDiscard = paperModel::discardLightEdit,
+                        ),
+                    )
+                    WebPaperScreen.Admin -> AdminScreen(
+                        feedUrls = admin.feedUrls,
+                        onFeedUrlChange = admin::updateFeedUrl,
+                        feedError = admin.feedFieldError,
+                        onSaveFeed = { scope.launch { admin.saveFeed() } },
+                        onAddFeed = admin::addFeed,
+                        onRemoveFeed = { index -> scope.launch { admin.removeFeed(index) } },
+                        calendarUrl = admin.calendarUrl,
+                        onCalendarUrlChange = admin::updateCalendarUrl,
+                        calendarError = admin.calendarFieldError,
+                        onSaveCalendar = { scope.launch { admin.saveCalendar() } },
+                        calDavUrl = admin.calDavUrl,
+                        onCalDavUrlChange = admin::updateCalDavUrl,
+                        calDavUsername = admin.calDavUsername,
+                        onCalDavUsernameChange = admin::updateCalDavUsername,
+                        calDavPassword = admin.calDavPassword,
+                        onCalDavPasswordChange = admin::updateCalDavPassword,
+                        calDavError = admin.calDavFieldError,
+                        onSaveCalDav = { scope.launch { admin.saveCalDav() } },
+                        generationTime = admin.generationTime,
+                        onGenerationTimeChange = admin::updateGenerationTime,
+                        generationTimeError = admin.generationTimeError,
+                        onSaveGenerationTime = { scope.launch { admin.saveGenerationTime() } },
+                        timezone = admin.timezone,
+                        onTimezoneChange = admin::updateTimezone,
+                        onSaveTimezone = { scope.launch { admin.saveTimezone() } },
+                        aiProvider = admin.aiProvider,
+                        geminiKey = admin.geminiKey,
+                        onGeminiKeyChange = admin::updateGeminiKey,
+                        onSaveGeminiKey = { scope.launch { admin.saveGeminiKey() } },
+                        sharedToken = admin.sharedToken,
+                        onSharedTokenChange = admin::updateSharedToken,
+                        onSaveSharedToken = { scope.launch { admin.saveSharedToken() } },
+                        onOpenInterests = { screen = WebPaperScreen.Interests },
+                        generating = admin.generating,
+                        onGenerate = {
+                            scope.launch {
+                                val next = admin.generateEdition()
+                                if (next != null) {
+                                    edition = next
+                                    paperModel.replaceEdition(next)
+                                    adminTopics = admin.topics
+                                    screen = WebPaperScreen.Edition
+                                }
                             }
-                        }
-                    },
-                    onBack = { screen = WebPaperScreen.Edition },
-                )
-                WebPaperScreen.Interests -> InterestsScreen(
-                    topics = admin.topics,
-                    onSave = { topics ->
-                        scope.launch {
-                            if (admin.saveTopics(topics)) {
-                                adminTopics = topics
-                                screen = WebPaperScreen.Admin
+                        },
+                        onBack = { screen = WebPaperScreen.Edition },
+                    )
+                    WebPaperScreen.Interests -> InterestsScreen(
+                        topics = admin.topics,
+                        onSave = { topics ->
+                            scope.launch {
+                                if (admin.saveTopics(topics)) {
+                                    adminTopics = topics
+                                    screen = WebPaperScreen.Admin
+                                }
                             }
-                        }
-                    },
-                    onBack = { screen = WebPaperScreen.Admin },
-                )
+                        },
+                        onBack = { screen = WebPaperScreen.Admin },
+                    )
+                }
             }
         }
     }
