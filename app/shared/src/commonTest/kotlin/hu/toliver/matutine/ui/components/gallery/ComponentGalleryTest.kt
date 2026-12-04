@@ -96,4 +96,34 @@ class ComponentGalleryTest {
         actions.forEach { it.onClick() }
         assertEquals(actions.map { it.label }, chosen)
     }
+
+    @Test
+    fun theCommandFieldSpecimenHasMoreThanSixCommandsOfItsOwn() {
+        val ran = mutableListOf<String>()
+        val commands = galleryCommands { ran += it }
+        assertTrue(commands.size > 6, "more than the list can show, so the cap can be seen")
+        assertEquals(commands.size, commands.map { it.id }.toSet().size)
+        assertEquals(commands.size, commands.map { it.label }.toSet().size)
+        commands.forEach { it.run() }
+        assertEquals(commands.map { it.label }, ran)
+    }
+
+    @Test
+    fun theCommandFieldSpecimenAddsOneDynamicRowForALongQuery() {
+        val source = galleryCommandSource()
+        assertEquals(6, source.commands("").size.coerceAtMost(6))
+        assertEquals(emptyList(), source.commands("zz").filter { !it.id.startsWith("add-task") })
+        assertEquals(listOf("add-task-typed"), source.commands("zz").map { it.id })
+        assertTrue(source.commands("s").none { it.id == "add-task-typed" })
+    }
+
+    @Test
+    fun theKeyTableSpecimenHasUniqueKeysThatReportTheirOwnName() {
+        val ran = mutableListOf<String>()
+        val keys = galleryKeys { ran += it }
+        assertEquals(keys.size, keys.map { it.shortcut.label }.toSet().size)
+        assertTrue(keys.all { it.enabled && it.label.isNotBlank() })
+        keys.forEach { it.run() }
+        assertEquals(keys.map { it.shortcut.label }, ran)
+    }
 }

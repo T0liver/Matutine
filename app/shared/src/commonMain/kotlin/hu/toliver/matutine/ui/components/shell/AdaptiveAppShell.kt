@@ -27,6 +27,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import hu.toliver.matutine.ui.components.KeyHintState
+import hu.toliver.matutine.ui.components.LocalKeyHints
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
 import hu.toliver.matutine.ui.theme.LocalWidthClass
@@ -45,9 +47,9 @@ import hu.toliver.matutine.ui.theme.gutter
  * There is no bottom navigation bar, rail or drawer at any width (D1): Matutine has two places,
  * and the bar reaches both.
  *
- * The key layer and the command field arrive with Story 2.3, and the back handler with Story 2.4.
- * They add optional parameters here; nothing in this file has to change for a screen that uses
- * the shell today.
+ * The key layer (`KeyLayer.kt`) wraps the whole shell and runs on pointer input only. The screen
+ * gives it `keys`; it gives the command field its `commands`. The back handler arrives with
+ * Story 2.4 and adds an optional parameter here.
  */
 
 /**
@@ -73,18 +75,27 @@ interface ShellScope {
     /** Opens the More sheet or menu. Does nothing until `MoreActions` (Story 2.2) is on screen. */
     fun openMore()
 
-    /** Focuses the command field. Does nothing until the command field (Story 2.3) is on screen. */
+    /** Focuses the command field. Does nothing while the command field is not on screen. */
     fun focusCommandField()
 }
 
 /**
  * The actions of the shell that other shell parts provide. `MoreActions` and `CommandField`
- * set their handler while they are on screen, and [ShellScope] calls it.
+ * set their handler while they are on screen, and [ShellScope] and the key layer call it.
  */
 @Stable
 internal class ShellHandlers {
     var openMore: (() -> Unit)? = null
     var focusCommandField: (() -> Unit)? = null
+
+    /** Opens the command list in keys mode (`?`). Set by the command field. */
+    var openKeys: (() -> Unit)? = null
+
+    /** Gives focus back to the root of the shell, where the key layer listens. Set by the key layer. */
+    var focusRoot: (() -> Unit)? = null
+
+    /** Whether the command list is open: it reads Escape itself, so the key layer leaves Escape alone. */
+    var commandOpen: Boolean = false
 }
 
 /** The handlers of the running shell, or `null` outside one. */
@@ -141,6 +152,12 @@ internal fun shellContentWidth(windowWidth: Dp, maxContentWidth: Dp, gutter: Dp)
  * Paper and chrome share one ground (`bg`), edge to edge. Give the bar to [AppBar] and the
  * footer to [FooterBar]; the shell does not draw them itself, so a screen sets its own.
  *
+ * [keys] are the keys of the screen, run by the key layer on pointer input (Desktop, and the web
+ * at Expanded). [commands] are what the command field runs; with any, `/`, Ctrl K and `?` work
+ * once a `CommandField` is in the bar. The shell provides the key hints (`LocalKeyHints`) to
+ * everything it hosts. [initialFocus] lets the key layer take focus when the shell appears;
+ * turn it off where several shells share one page.
+ *
  * The shell fills the space it is given. Inside a scrolling parent, give it a height.
  */
 @Composable
@@ -148,8 +165,11 @@ fun AdaptiveAppShell(
     bar: @Composable ShellScope.() -> Unit,
     modifier: Modifier = Modifier,
     footer: (@Composable ShellScope.() -> Unit)? = null,
+    keys: List<KeyBinding> = emptyList(),
+    commands: CommandSource = CommandSource.None,
     scrollState: ScrollState = rememberScrollState(),
     maxContentWidth: Dp = contentMaxWidth(LocalWidthClass.current),
+    initialFocus: Boolean = true,
     content: @Composable ShellScope.() -> Unit,
 ) {
     val colors = MatutineTheme.colors
@@ -158,6 +178,8 @@ fun AdaptiveAppShell(
     val gutter = gutter(widthClass)
     val handlers = remember { ShellHandlers() }
     val anchor = remember { ShellContentAnchor() }
+    val hints = remember { KeyHintState() }
+    val textFocus = remember { TextFocusTracker() }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().background(colors.bg)) {
         val contentWidth = shellContentWidth(maxWidth, maxContentWidth, gutter)
@@ -167,42 +189,54 @@ fun AdaptiveAppShell(
         CompositionLocalProvider(
             LocalShellHandlers provides handlers,
             LocalShellContentAnchor provides anchor,
+            LocalKeyHints provides hints,
+            LocalTextFocus provides textFocus,
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)) {
-                    scope.bar()
-                }
-                // With no footer to lift, the content itself stays above the keyboard.
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .then(if (footer == null) Modifier.imePadding() else Modifier),
-                ) {
-                    Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState)) {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(max = maxContentWidth)
-                                    .fillMaxWidth()
-                                    .onGloballyPositioned { anchor.coordinates = it }
-                                    .padding(horizontal = gutter)
-                                    .padding(bottom = ShellBottomPadding),
-                            ) {
-                                scope.content()
+            KeyLayer(
+                keys = keys,
+                reserved = commands !== CommandSource.None,
+                handlers = handlers,
+                textFocus = textFocus,
+                hints = hints,
+                initialFocus = initialFocus,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars)) {
+                        scope.bar()
+                    }
+                    // With no footer to lift, the content itself stays above the keyboard.
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .then(if (footer == null) Modifier.imePadding() else Modifier),
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState)) {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                                Column(
+                                    modifier = Modifier
+                                        .widthIn(max = maxContentWidth)
+                                        .fillMaxWidth()
+                                        .onGloballyPositioned { anchor.coordinates = it }
+                                        .padding(horizontal = gutter)
+                                        .padding(bottom = ShellBottomPadding),
+                                ) {
+                                    scope.content()
+                                }
                             }
                         }
                     }
-                }
-                if (footer != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.bg)
-                            .navigationBarsPadding()
-                            .imePadding(),
-                    ) {
-                        scope.footer()
+                    if (footer != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.bg)
+                                .navigationBarsPadding()
+                                .imePadding(),
+                        ) {
+                            scope.footer()
+                        }
                     }
                 }
             }

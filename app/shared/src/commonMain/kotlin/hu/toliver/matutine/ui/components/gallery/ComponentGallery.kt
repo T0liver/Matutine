@@ -35,7 +35,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.components.AddField
@@ -73,9 +72,14 @@ import hu.toliver.matutine.ui.components.UndoNotice
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
+import hu.toliver.matutine.ui.components.shell.Command
+import hu.toliver.matutine.ui.components.shell.CommandField
+import hu.toliver.matutine.ui.components.shell.CommandSource
 import hu.toliver.matutine.ui.components.shell.FooterBar
+import hu.toliver.matutine.ui.components.shell.KeyBinding
 import hu.toliver.matutine.ui.components.shell.MenuAction
 import hu.toliver.matutine.ui.components.shell.MoreActions
+import hu.toliver.matutine.ui.components.shell.commandSourceOf
 import hu.toliver.matutine.ui.components.shell.rememberDocked
 import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
@@ -831,15 +835,60 @@ internal fun galleryMoreActions(onChosen: (String) -> Unit = {}): List<MenuActio
     MenuAction(label = "Typewriter", icon = MatutineIcons.Keyboard, onClick = { onChosen("Typewriter") }),
 )
 
+/**
+ * The sample commands of the command field specimens. They exist for the gallery only: the
+ * screens define their own commands in their own stories (D2). Every label is a string of the
+ * copy register.
+ */
+internal fun galleryCommands(onRun: (String) -> Unit = {}): List<Command> = listOf(
+    Command("new-edition", "New edition now", MatutineIcons.Refresh, aliases = "generate refresh", run = { onRun("New edition now") }),
+    Command(
+        "add-task", "Add a task", MatutineIcons.Plus,
+        shortcut = KeyShortcut(Key.A, label = "A"), aliases = "todo", run = { onRun("Add a task") },
+    ),
+    Command(
+        "settings", "Settings", MatutineIcons.Sliders,
+        shortcut = KeyShortcut(Key.Comma, label = ","), aliases = "preferences options", run = { onRun("Settings") },
+    ),
+    Command(
+        "typewriter", "Typewriter", MatutineIcons.Keyboard,
+        shortcut = KeyShortcut(Key.T, label = "T"), aliases = "edit", run = { onRun("Typewriter") },
+    ),
+    Command("interests", "Interests", MatutineIcons.Tag, aliases = "topics", run = { onRun("Interests") }),
+    Command("sources", "Sources", MatutineIcons.Rss, aliases = "feeds news calendars", run = { onRun("Sources") }),
+    Command("theme-dark", "Theme: Dark", MatutineIcons.Moon, aliases = "night", run = { onRun("Theme: Dark") }),
+    Command("theme-follow", "Theme: Follow system", MatutineIcons.Monitor, run = { onRun("Theme: Follow system") }),
+)
+
+/** The sample commands, plus one dynamic row, "Add a task: “…”", for a query of two characters or more. */
+internal fun galleryCommandSource(onRun: (String) -> Unit = {}): CommandSource =
+    commandSourceOf(galleryCommands(onRun)) { query ->
+        val typed = query.trim()
+        if (typed.length < 2) {
+            emptyList()
+        } else {
+            listOf(Command("add-task-typed", "Add a task: “$typed”", MatutineIcons.Plus, run = { onRun("Add a task: $typed") }))
+        }
+    }
+
+/** The sample keys of the specimens, and what `?` lists. */
+internal fun galleryKeys(onRun: (String) -> Unit = {}): List<KeyBinding> = listOf(
+    KeyBinding(KeyShortcut(Key.J, label = "J"), "Next or previous story") { onRun("J") },
+    KeyBinding(KeyShortcut(Key.A, label = "A"), "Add a task") { onRun("A") },
+    KeyBinding(KeyShortcut(Key.Comma, label = ","), "Settings") { onRun(",") },
+    KeyBinding(KeyShortcut(Key.T, label = "T"), "Typewriter") { onRun("T") },
+    KeyBinding(KeyShortcut(Key.Escape, label = "Esc"), "Close or go back") { onRun("Esc") },
+)
+
 /** Tall enough to scroll the docking name into the bar and to see the footer pinned. */
 private val ShellSpecimenHeight: Dp = 440.dp
 
 /** The rail of the Expanded front page. */
 private val ShellRailWidth: Dp = 300.dp
 
-private val ShellCommandStandInHeight: Dp = 44.dp
-
 private const val ShellFillerStories: Int = 8
+
+private const val ShellNothingRun: String = "Nothing run yet. Click a shell, then press / or ? (Expanded), or J, A, T, a comma."
 
 private const val ShellFillerRows: Int = 3
 
@@ -915,11 +964,17 @@ private fun ShellPreview(specimen: GalleryShellSpecimen) {
 private fun FrontPageShell() {
     val colors = MatutineTheme.colors
     val type = MatutineTheme.type
+    var lastRun by remember { mutableStateOf(ShellNothingRun) }
+    val keys = galleryKeys { lastRun = "Key $it" }
+    val commands = galleryCommandSource { lastRun = "Command: $it" }
     AdaptiveAppShell(
+        keys = keys,
+        commands = commands,
+        initialFocus = false,
         bar = {
             AppBar(
                 start = BarStart.Mark("Matutine", docked = rememberDocked()),
-                center = { CommandFieldStandIn() },
+                center = { CommandField(commands, keys) },
                 actions = {
                     if (widthClass == WidthClass.Expanded) {
                         QuietButton("Typewriter", onClick = {}, icon = MatutineIcons.Keyboard)
@@ -933,6 +988,7 @@ private fun FrontPageShell() {
             )
         },
     ) {
+        Text(lastRun, style = type.meta, color = colors.ink2, modifier = Modifier.padding(top = Space.s3))
         Text(
             "Matutine",
             style = type.masthead,
@@ -978,7 +1034,13 @@ private fun ShellStory(number: Int) {
 private fun SettingsShell() {
     val colors = MatutineTheme.colors
     val type = MatutineTheme.type
+    var lastRun by remember { mutableStateOf(ShellNothingRun) }
+    val keys = galleryKeys { lastRun = "Key $it" }
+    val commands = galleryCommandSource { lastRun = "Command: $it" }
     AdaptiveAppShell(
+        keys = keys,
+        commands = commands,
+        initialFocus = false,
         bar = {
             AppBar(
                 start = BarStart.Back(
@@ -987,7 +1049,7 @@ private fun SettingsShell() {
                     onBack = {},
                     shortcut = KeyShortcut(Key.Escape, label = "Esc"),
                 ),
-                center = { CommandFieldStandIn() },
+                center = { CommandField(commands, keys) },
             )
         },
         footer = {
@@ -998,6 +1060,7 @@ private fun SettingsShell() {
             )
         },
     ) {
+        Text(lastRun, style = type.meta, color = colors.ink2, modifier = Modifier.padding(top = Space.s3))
         for ((index, group) in listOf("Feeds", "Calendars", "Account", "Theme", "Keys").withIndex()) {
             GroupHeader(group, first = index == 0)
             repeat(ShellFillerRows) { row ->
@@ -1009,30 +1072,6 @@ private fun SettingsShell() {
                 )
             }
         }
-    }
-}
-
-/** Stands in for the command field of Story 2.3, so the centre zone of the Expanded bar can be judged. */
-@Composable
-private fun CommandFieldStandIn() {
-    val colors = MatutineTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(ShellCommandStandInHeight)
-            .background(colors.surf, MatutineShapes.full)
-            .padding(horizontal = Space.s4),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "Type a command",
-            style = MatutineTheme.type.input,
-            color = colors.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        KeyHint(listOf("/"), alwaysVisible = true)
     }
 }
 
