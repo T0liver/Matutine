@@ -172,7 +172,7 @@ fun TypewriterScreen(pane: TypewriterPane) {
     val triggerDiscard: () -> Unit = {
         dirtyForPause = false
         forceSyncFromPane = true
-        savedBanner = savedBanner.copy(shown = false)
+        manualSaveTrigger += 1
         wantEditorFocus = true
         editorFocusTrigger += 1
         currentPane.onDiscard()

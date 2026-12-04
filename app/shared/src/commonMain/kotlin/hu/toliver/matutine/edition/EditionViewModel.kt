@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import hu.toliver.matutine.settings.onNotificationTimeSaved
 import kotlinx.coroutines.launch
@@ -89,6 +90,10 @@ class EditionViewModel(
         private set
 
     private var typewriterGeneration = 0
+    private var typewriterSaveJob: Job? = null
+    private var typewriterMustPersist = false
+    private var typewriterOpeningText: String? = null
+    private var typewriterOpeningStories: List<EditionStory>? = null
 
     private var feedBaseline: String = ""
     private var calendarBaseline: String = ""
@@ -296,6 +301,7 @@ class EditionViewModel(
             repository.generateToday()
                 .onSuccess { edition ->
                     feedFieldError = null
+                    resetTypewriterSession()
                     state = EditionUiState.Ready(
                         edition,
                         notice = notice,
@@ -313,10 +319,12 @@ class EditionViewModel(
     }
 
     fun load() {
+        resetTypewriterSession()
         state = EditionUiState.Loading
         scope.launch {
             repository.loadCurrentMorningEdition()
                 .onSuccess { edition ->
+                    resetTypewriterSession()
                     state = EditionUiState.Ready(
                         edition,
                         notice = repository.consumeLoadNotice(),
@@ -325,6 +333,7 @@ class EditionViewModel(
                 }
                 .onFailure { error ->
                     repository.consumeLoadNotice()
+                    resetTypewriterSession()
                     state = mapFailure(error)
                 }
         }
@@ -338,6 +347,7 @@ class EditionViewModel(
             repository.newEditionNow()
                 .onSuccess {
                     val morning = repository.loadCurrentMorningEdition().getOrThrow()
+                    resetTypewriterSession()
                     state = EditionUiState.Ready(morning, sameDayExtras = loadExtras())
                 }
                 .onFailure {
@@ -350,6 +360,7 @@ class EditionViewModel(
     fun openExtra(id: String) {
         val current = state as? EditionUiState.Ready ?: return
         val extra = current.sameDayExtras.singleOrNull { it.id == id } ?: return
+        resetTypewriterSession()
         state = current.copy(edition = extra, taskSaved = false)
     }
 
@@ -358,6 +369,7 @@ class EditionViewModel(
         scope.launch {
             repository.loadCurrentMorningEdition()
                 .onSuccess { morning ->
+                    resetTypewriterSession()
                     state = current.copy(
                         edition = morning,
                         sameDayExtras = loadExtras(),
@@ -368,11 +380,18 @@ class EditionViewModel(
     }
 
     fun retrySample() {
+        resetTypewriterSession()
         state = EditionUiState.Loading
         scope.launch {
             repository.retrySample()
-                .onSuccess { edition -> state = EditionUiState.Ready(edition) }
-                .onFailure { state = EditionUiState.SampleLoadFailed() }
+                .onSuccess { edition ->
+                    resetTypewriterSession()
+                    state = EditionUiState.Ready(edition)
+                }
+                .onFailure {
+                    resetTypewriterSession()
+                    state = EditionUiState.SampleLoadFailed()
+                }
         }
     }
 
@@ -395,57 +414,155 @@ class EditionViewModel(
         persistEdition(current.edition.copy(tasks = tasks), current)
     }
 
-    fun saveTypewriter(text: String, onResult: (Boolean) -> Unit = {}) {
+    fun openTypewriter(): String {
+        typewriterError = null
+        typewriterMustPersist = false
         val ready = state as? EditionUiState.Ready
         if (ready == null) {
+            typewriterOpeningText = null
+            typewriterOpeningStories = null
+            return ""
+        }
+        typewriterOpeningStories = ready.edition.stories
+        return EditionTranscript.render(ready.edition).also {
+            typewriterOpeningText = it
+        }
+    }
+
+    fun canDiscardTypewriter(text: String): Boolean {
+        val ready = state as? EditionUiState.Ready ?: return false
+        return text != currentTypewriterOpeningText(ready)
+    }
+
+    fun saveTypewriter(text: String, onResult: (Boolean) -> Unit = {}) {
+        val inFlight = typewriterSaveJob?.isCompleted == false
+        if (inFlight) typewriterMustPersist = true
+        saveTypewriter(
+            text = text,
+            forcePersist = typewriterMustPersist || inFlight,
+            onResult = onResult,
+        )
+    }
+
+    private fun saveTypewriter(
+        text: String,
+        forcePersist: Boolean,
+        onResult: (Boolean) -> Unit = {},
+        onPersisted: (Boolean) -> Unit = {},
+    ) {
+        val ready = state as? EditionUiState.Ready
+        if (ready == null) {
+            onPersisted(false)
             onResult(false)
             return
         }
-        val updated = EditionTranscript.apply(ready.edition, text)
-        if (updated == ready.edition) {
+        val openingText = currentTypewriterOpeningText(ready)
+        val openingStories = typewriterOpeningStories
+        val baseEdition = if (text == openingText && openingStories != null) {
+            ready.edition.copy(stories = openingStories)
+        } else {
+            ready.edition
+        }
+        val updated = EditionTranscript.apply(baseEdition, text)
+        val alreadyMatchesReady = updated == ready.edition ||
+            (EditionTranscript.render(ready.edition) == text &&
+                ready.edition.stories.map { it.rank } == baseEdition.stories.map { it.rank })
+        if (!forcePersist && alreadyMatchesReady) {
             typewriterError = null
+            onPersisted(false)
             onResult(true)
             return
         }
         val generation = ++typewriterGeneration
-        scope.launch {
+        val previousJob = typewriterSaveJob
+        previousJob?.cancel()
+        var reported = false
+        fun finish(persisted: Boolean, ok: Boolean) {
+            if (reported) return
+            reported = true
+            onPersisted(persisted)
+            onResult(ok)
+        }
+        val job = scope.launch {
+            previousJob?.join()
             saveEdition(updated)
                 .onSuccess { saved ->
                     if (generation != typewriterGeneration) {
-                        onResult(false)
+                        finish(persisted = false, ok = false)
                         return@onSuccess
                     }
+                    typewriterMustPersist = false
                     val current = state as? EditionUiState.Ready
                     if (current != null) state = current.copy(edition = saved)
                     typewriterError = null
                     typewriterSaved = true
-                    onResult(true)
+                    finish(persisted = true, ok = true)
                 }
                 .onFailure {
                     if (generation != typewriterGeneration) {
-                        onResult(false)
+                        finish(persisted = false, ok = false)
                         return@onFailure
                     }
                     typewriterError = EditionTranscript.SAVE_FAILED
-                    onResult(false)
+                    finish(persisted = false, ok = false)
                 }
         }
+        job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                finish(persisted = false, ok = false)
+            }
+        }
+        typewriterSaveJob = job
     }
 
-    fun discardTypewriter(): String {
+    fun discardTypewriter(): String = discardTypewriter {}
+
+    fun discardTypewriter(onSaved: (Boolean) -> Unit): String {
+        val hadInFlightSave = typewriterSaveJob?.isCompleted == false
+        if (hadInFlightSave) typewriterMustPersist = true
         typewriterGeneration += 1
+        typewriterSaveJob?.cancel()
         typewriterError = null
-        val ready = state as? EditionUiState.Ready ?: return ""
-        return EditionTranscript.render(ready.edition)
+        val ready = state as? EditionUiState.Ready
+        if (ready == null) {
+            onSaved(false)
+            return ""
+        }
+        val opening = currentTypewriterOpeningText(ready)
+        saveTypewriter(
+            text = opening,
+            forcePersist = typewriterMustPersist || hadInFlightSave,
+            onPersisted = onSaved,
+        )
+        return opening
     }
 
     fun escapeTypewriter(text: String, close: () -> Unit) {
         saveTypewriter(text) { saved ->
-            if (saved) close()
+            if (saved) {
+                resetTypewriterSession()
+                close()
+            }
         }
     }
 
+    private fun currentTypewriterOpeningText(ready: EditionUiState.Ready): String {
+        val existing = typewriterOpeningText
+        if (existing != null) return existing
+        typewriterOpeningStories = ready.edition.stories
+        return EditionTranscript.render(ready.edition).also {
+            typewriterOpeningText = it
+        }
+    }
+
+    private fun resetTypewriterSession() {
+        typewriterOpeningText = null
+        typewriterOpeningStories = null
+        typewriterMustPersist = false
+    }
+
     private fun persistEdition(updated: Edition, previous: EditionUiState.Ready) {
+        resetTypewriterSession()
         state = previous.copy(edition = updated)
         val rollback = previous
         scope.launch {
@@ -453,12 +570,14 @@ class EditionViewModel(
                 .onSuccess { saved ->
                     val current = state as? EditionUiState.Ready
                     if (current != null && current.edition.tasks == updated.tasks) {
+                        resetTypewriterSession()
                         state = current.copy(edition = saved, taskSaved = true)
                     }
                 }
                 .onFailure {
                     val current = state as? EditionUiState.Ready
                     if (current != null && current.edition.tasks == updated.tasks) {
+                        resetTypewriterSession()
                         state = rollback
                     }
                 }

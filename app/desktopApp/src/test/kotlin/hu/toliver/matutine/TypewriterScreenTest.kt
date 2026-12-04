@@ -909,6 +909,320 @@ class TypewriterScreenTest {
         }
     }
 
+    @Test
+    fun discardChangesAfterAutoSaveShowsSavedIndicatorForSyncAndAsyncSavesAndShowsErrorOnFailure() {
+        val initialText = EditionTranscript.render(testEdition)
+        val ranks = testEdition.stories.map { it.rank }
+        var draft by mutableStateOf(initialText)
+        var saved by mutableStateOf(false)
+        var error by mutableStateOf<String?>(null)
+        var discardMode by mutableStateOf("syncSuccess")
+        var discardCalls = 0
+
+        val awtTarget = java.awt.Canvas()
+        fun typedKey(ch: Char): KeyEvent = KeyEvent(
+            key = Key.Unknown,
+            type = KeyEventType.Unknown,
+            codePoint = ch.code,
+            nativeEvent = java.awt.event.KeyEvent(
+                awtTarget,
+                java.awt.event.KeyEvent.KEY_TYPED,
+                0L,
+                0,
+                java.awt.event.KeyEvent.VK_UNDEFINED,
+                ch,
+            ),
+        )
+
+        val dispatcher = VirtualDelayDispatcher()
+        val scene = ImageComposeScene(
+            width = 1280,
+            height = 1000,
+            density = Density(1f),
+            coroutineContext = dispatcher,
+        )
+        var clockMs = 0L
+        fun advanceFrames(steps: Int, stepMs: Long = 16L): ImageBitmap {
+            var last: org.jetbrains.skia.Image? = null
+            repeat(steps) {
+                clockMs += stepMs
+                dispatcher.advanceBy(stepMs)
+                last = scene.render(clockMs * 1_000_000L)
+                dispatcher.drain()
+            }
+            return assertNotNull(last).toComposeImageBitmap()
+        }
+
+        val barCenterX = 430..800
+        val barCenterY = 8..56
+        val discardClick = Offset(1040f, 32f)
+
+        try {
+            scene.setContent {
+                MatutineTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReducedMotion provides true) {
+                        TypewriterScreen(
+                            TypewriterPane(
+                                text = draft,
+                                saved = saved,
+                                error = error,
+                                ranks = ranks,
+                                canDiscard = draft != initialText,
+                                onTextChange = {
+                                    saved = false
+                                    error = null
+                                    draft = it
+                                },
+                                onPause = {
+                                    saved = false
+                                    error = null
+                                    saved = true
+                                },
+                                onDiscard = {
+                                    discardCalls += 1
+                                    saved = false
+                                    error = null
+                                    draft = initialText
+                                    when (discardMode) {
+                                        "syncSuccess" -> saved = true
+                                        "asyncInFlight" -> Unit
+                                        "syncFailure" -> error = EditionTranscript.SAVE_FAILED
+                                    }
+                                },
+                                onEscape = {},
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // 1. Initial state: no "Saved." and no error in the AppBar center slot.
+            val imgInitial = advanceFrames(steps = 10, stepMs = 16L)
+            assertEquals(0, countCoolInkPixels(imgInitial, barCenterX, barCenterY))
+            assertEquals(0, countSignalPixels(imgInitial, barCenterX, barCenterY))
+
+            // 2. Type an edit and advance >1000ms so auto-save sets `saved = true` and shows "Saved.".
+            scene.sendKeyEvent(typedKey('!'))
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertTrue(draft != initialText)
+            val imgAfterAutoSave = advanceFrames(steps = 70, stepMs = 16L) // >1100ms
+            assertTrue(saved)
+            val autoSaveInk = countCoolInkPixels(imgAfterAutoSave, barCenterX, barCenterY)
+            assertTrue(
+                autoSaveInk > 20 && countSignalPixels(imgAfterAutoSave, barCenterX, barCenterY) == 0,
+                "Expected 'Saved.' cool ink pixels in AppBar center after auto-save, got coolInk=$autoSaveInk",
+            )
+
+            // 3. Advance >2200ms so "Saved." fades out completely while `saved` stays `true`.
+            val imgFaded = advanceFrames(steps = 150, stepMs = 16L) // +2400ms
+            assertTrue(saved, "pane.saved remains true after Saved. banner expires")
+            assertEquals(
+                0,
+                countCoolInkPixels(imgFaded, barCenterX, barCenterY),
+                "Saved. banner must expire after 2.2s",
+            )
+
+            // 4. Click "Discard changes" with synchronous save (`saved = false` -> `saved = true` in same frame):
+            //    `pane.saved` coalesces as `true -> true`, and "Saved." MUST appear!
+            discardMode = "syncSuccess"
+            scene.sendPointerEvent(PointerEventType.Press, discardClick)
+            scene.sendPointerEvent(PointerEventType.Release, discardClick)
+            val imgAfterSyncDiscard = advanceFrames(steps = 5, stepMs = 16L)
+            assertEquals(1, discardCalls)
+            assertEquals(initialText, draft)
+            assertTrue(saved)
+            val syncDiscardInk = countCoolInkPixels(imgAfterSyncDiscard, barCenterX, barCenterY)
+            assertTrue(
+                syncDiscardInk > 20 && countSignalPixels(imgAfterSyncDiscard, barCenterX, barCenterY) == 0,
+                "Expected 'Saved.' to appear when Discard changes saves synchronously after faded auto-save, got coolInk=$syncDiscardInk",
+            )
+
+            // 5. While "Saved." is STILL visible (~1440ms into 2200ms), edit + auto-save + click "Discard changes"
+            //    synchronously: "Saved." must remain visible and reset its 2.2s timer!
+            advanceFrames(steps = 150, stepMs = 16L) // let previous banner expire cleanly
+            scene.sendKeyEvent(typedKey('?'))
+            advanceFrames(steps = 70, stepMs = 16L) // auto-save fires; "Saved." visible near start of 2.2s window
+            advanceFrames(steps = 90, stepMs = 16L) // +1440ms into 2200ms (still visible, ~760ms left)
+            scene.sendPointerEvent(PointerEventType.Press, discardClick)
+            scene.sendPointerEvent(PointerEventType.Release, discardClick)
+            val imgWhileShownDiscard = advanceFrames(steps = 5, stepMs = 16L)
+            assertEquals(2, discardCalls)
+            assertTrue(
+                countCoolInkPixels(imgWhileShownDiscard, barCenterX, barCenterY) > 20,
+                "Expected 'Saved.' to stay visible immediately after synchronous Discard changes",
+            )
+            // Advance +1200ms (past the old ~760ms deadline, still within the new 2200ms window): must STILL be shown!
+            val imgResetTimer = advanceFrames(steps = 75, stepMs = 16L) // +1200ms
+            assertTrue(
+                countCoolInkPixels(imgResetTimer, barCenterX, barCenterY) > 20,
+                "Discard changes save must reset the 2.2s Saved. timer",
+            )
+            // Advance another +1200ms (>2400ms since discard): now faded.
+            val imgExpiredAgain = advanceFrames(steps = 80, stepMs = 16L)
+            assertEquals(0, countCoolInkPixels(imgExpiredAgain, barCenterX, barCenterY))
+
+            // 6. Asynchronous Discard save: "Saved." must NOT appear while in flight (`saved == false`),
+            //    and MUST appear once `saved = true` arrives!
+            scene.sendKeyEvent(typedKey('~'))
+            advanceFrames(steps = 70, stepMs = 16L) // auto-save
+            advanceFrames(steps = 150, stepMs = 16L) // fade out (`saved == true`)
+            discardMode = "asyncInFlight"
+            scene.sendPointerEvent(PointerEventType.Press, discardClick)
+            scene.sendPointerEvent(PointerEventType.Release, discardClick)
+            val imgInFlight = advanceFrames(steps = 20, stepMs = 16L) // +320ms in flight
+            assertEquals(3, discardCalls)
+            assertEquals(
+                0,
+                countCoolInkPixels(imgInFlight, barCenterX, barCenterY),
+                "Saved. must NOT appear while async discard save is still in flight",
+            )
+            saved = true
+            val imgAsyncCompleted = advanceFrames(steps = 5, stepMs = 16L)
+            assertTrue(
+                countCoolInkPixels(imgAsyncCompleted, barCenterX, barCenterY) > 20,
+                "Saved. must appear once async discard save completes",
+            )
+            advanceFrames(steps = 150, stepMs = 16L) // fade out
+
+            // 7. Failed Discard save (`saved = false`, `error = SAVE_FAILED`): error shows in `sig`, NOT "Saved."!
+            scene.sendKeyEvent(typedKey('#'))
+            advanceFrames(steps = 70, stepMs = 16L) // auto-save
+            advanceFrames(steps = 150, stepMs = 16L) // fade out (`saved == true`)
+            discardMode = "syncFailure"
+            scene.sendPointerEvent(PointerEventType.Press, discardClick)
+            scene.sendPointerEvent(PointerEventType.Release, discardClick)
+            val imgFailed = advanceFrames(steps = 5, stepMs = 16L)
+            assertEquals(4, discardCalls)
+            val failedSig = countSignalPixels(imgFailed, barCenterX, barCenterY)
+            assertTrue(
+                failedSig > 20,
+                "Failed discard save must show signal-colored error status in AppBar, got sig=$failedSig",
+            )
+        } finally {
+            scene.close()
+        }
+
+        // 8. Medium width (760dp): verify synchronous Discard after faded auto-save shows "Saved." in pinned strip!
+        draft = initialText
+        saved = false
+        error = null
+        discardMode = "syncSuccess"
+        val mediumDispatcher = VirtualDelayDispatcher()
+        val mediumScene = ImageComposeScene(
+            width = 760,
+            height = 800,
+            density = Density(1f),
+            coroutineContext = mediumDispatcher,
+        )
+        var mediumClockMs = 0L
+        fun advanceMedium(steps: Int, stepMs: Long = 16L): ImageBitmap {
+            var last: org.jetbrains.skia.Image? = null
+            repeat(steps) {
+                mediumClockMs += stepMs
+                mediumDispatcher.advanceBy(stepMs)
+                last = mediumScene.render(mediumClockMs * 1_000_000L)
+                mediumDispatcher.drain()
+            }
+            return assertNotNull(last).toComposeImageBitmap()
+        }
+        try {
+            mediumScene.setContent {
+                MatutineTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReducedMotion provides true) {
+                        TypewriterScreen(
+                            TypewriterPane(
+                                text = draft,
+                                saved = saved,
+                                error = error,
+                                ranks = ranks,
+                                canDiscard = draft != initialText,
+                                onTextChange = {
+                                    saved = false
+                                    draft = it
+                                },
+                                onPause = {
+                                    saved = false
+                                    saved = true
+                                },
+                                onDiscard = {
+                                    saved = false
+                                    draft = initialText
+                                    saved = true
+                                },
+                                onEscape = {},
+                            ),
+                        )
+                    }
+                }
+            }
+            advanceMedium(steps = 10, stepMs = 16L)
+            mediumScene.sendKeyEvent(typedKey('!'))
+            val imgMediumAutoSaved = advanceMedium(steps = 70, stepMs = 16L) // auto-save
+            // x = 40..140 sits inside the 112dp rank gutter (40..152), which has zero Header glyphs when unmounted
+            // and holds the start-aligned "✓ Saved." strip when mounted below the 56dp AppBar.
+            val mediumStripX = 40..140
+            val mediumStripY = 58..92
+            assertTrue(countCoolInkPixels(imgMediumAutoSaved, mediumStripX, mediumStripY) > 20)
+            val imgMediumFaded = advanceMedium(steps = 150, stepMs = 16L) // fade out
+            assertEquals(0, countCoolInkPixels(imgMediumFaded, mediumStripX, mediumStripY))
+
+            val mediumDiscardClick = Offset(560f, 28f)
+            mediumScene.sendPointerEvent(PointerEventType.Press, mediumDiscardClick)
+            mediumScene.sendPointerEvent(PointerEventType.Release, mediumDiscardClick)
+            val imgMediumDiscarded = advanceMedium(steps = 5, stepMs = 16L)
+            assertEquals(initialText, draft)
+            val mediumInk = countCoolInkPixels(imgMediumDiscarded, mediumStripX, mediumStripY)
+            assertTrue(
+                mediumInk > 20 && countSignalPixels(imgMediumDiscarded, mediumStripX, mediumStripY) == 0,
+                "Medium pinned status strip must show 'Saved.' on synchronous Discard changes after auto-save, got coolInk=$mediumInk",
+            )
+        } finally {
+            mediumScene.close()
+        }
+    }
+
+    /** Counts darkened cool (`ink` / `ink2`, never warm `sig`) glyph/icon pixels against `FrostLight.bg`. */
+    private fun countCoolInkPixels(
+        bitmap: ImageBitmap,
+        xRange: IntRange,
+        yRange: IntRange,
+    ): Int {
+        val map = bitmap.toPixelMap()
+        var count = 0
+        val clampedY = yRange.first.coerceAtLeast(0)..yRange.last.coerceAtMost(map.height - 1)
+        val clampedX = xRange.first.coerceAtLeast(0)..xRange.last.coerceAtMost(map.width - 1)
+        for (y in clampedY) {
+            for (x in clampedX) {
+                val c = map[x, y]
+                if (c.blue < FrostLight.bg.blue - 0.15f && c.red <= c.blue + 0.02f) {
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
+    /** Counts warm vermilion (`FrostLight.sig`) icon/text pixels against `FrostLight.bg`. */
+    private fun countSignalPixels(
+        bitmap: ImageBitmap,
+        xRange: IntRange,
+        yRange: IntRange,
+    ): Int {
+        val map = bitmap.toPixelMap()
+        var count = 0
+        val clampedY = yRange.first.coerceAtLeast(0)..yRange.last.coerceAtMost(map.height - 1)
+        val clampedX = xRange.first.coerceAtLeast(0)..xRange.last.coerceAtMost(map.width - 1)
+        for (y in clampedY) {
+            for (x in clampedX) {
+                val c = map[x, y]
+                if (c.red - c.blue > 0.20f) {
+                    count++
+                }
+            }
+        }
+        return count
+    }
+
     /** Finds the horizontal `(minX..maxX)` span of [target]-colored glyph pixels inside [yRange]. */
     private fun findInkXCluster(
         bitmap: ImageBitmap,

@@ -16,7 +16,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import hu.toliver.matutine.edition.EditionScreen
-import hu.toliver.matutine.edition.EditionTranscript
 import hu.toliver.matutine.edition.EditionUiState
 import hu.toliver.matutine.edition.EditionViewModel
 import hu.toliver.matutine.edition.TypewriterPane
@@ -265,7 +264,7 @@ fun MatutineApp(
                     onOpenMorning = viewModel::openMorning,
                     onOpenTypewriter = if (showsTypewriter() && ready != null) {
                         {
-                            typewriterDraft = EditionTranscript.render(ready.edition)
+                            typewriterDraft = viewModel.openTypewriter()
                             typewriterSessionSaved = false
                             screen = MatutineScreen.Typewriter
                         }
@@ -290,9 +289,17 @@ fun MatutineApp(
                         },
                         onDiscard = {
                             typewriterSessionSaved = false
-                            typewriterDraft = viewModel.discardTypewriter()
+                            var target: String? = null
+                            val restored = viewModel.discardTypewriter { saved ->
+                                if (saved && (target == null || typewriterDraft == target)) {
+                                    typewriterSessionSaved = true
+                                }
+                            }
+                            target = restored
+                            typewriterDraft = restored
                         },
                         onEscape = { viewModel.escapeTypewriter(typewriterDraft) { screen = MatutineScreen.Edition } },
+                        canDiscard = viewModel.canDiscardTypewriter(typewriterDraft),
                         onSaveNow = {
                             val text = typewriterDraft
                             typewriterSessionSaved = false
@@ -300,6 +307,7 @@ fun MatutineApp(
                                 if (ok && typewriterDraft == text) typewriterSessionSaved = true
                             }
                         },
+                        ranks = ready?.edition?.stories?.map { it.rank }.orEmpty(),
                     ),
                 )
             }
