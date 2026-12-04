@@ -1,5 +1,6 @@
 package hu.toliver.matutine
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,13 +28,25 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -48,11 +61,15 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import hu.toliver.matutine.edition.StoryMoveDirection
+import hu.toliver.matutine.edition.StoryMoveResult
 import hu.toliver.matutine.edition.StoryRank
 import hu.toliver.matutine.edition.TypewriterAsideWidth
+import hu.toliver.matutine.edition.TypewriterDocument
 import hu.toliver.matutine.edition.TypewriterEditorMaxWidthExpanded
 import hu.toliver.matutine.edition.TypewriterEditorMaxWidthWide
 import hu.toliver.matutine.edition.TypewriterGlideBleed
+import hu.toliver.matutine.edition.TypewriterHistory
 import hu.toliver.matutine.edition.TypewriterPane
 import hu.toliver.matutine.edition.TypewriterPauseMillis
 import hu.toliver.matutine.edition.TypewriterRankGutterWidth
@@ -79,12 +96,15 @@ import hu.toliver.matutine.ui.components.shell.KeyBinding
 import hu.toliver.matutine.ui.components.shell.reportsTextFocus
 import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
+import hu.toliver.matutine.ui.theme.LocalReducedMotion
 import hu.toliver.matutine.ui.theme.LocalWidthClass
+import hu.toliver.matutine.ui.theme.MatutineMotion
 import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.Space
 import hu.toliver.matutine.ui.theme.WidthClass
 import hu.toliver.matutine.ui.theme.rememberIsWide
 import hu.toliver.matutine.ui.theme.rememberMatutineType
+import hu.toliver.matutine.ui.theme.tween
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -104,13 +124,16 @@ fun TypewriterScreen(pane: TypewriterPane) {
     val currentPane by rememberUpdatedState(pane)
     val widthClass = LocalWidthClass.current
     val isWide = rememberIsWide()
+    val history = remember { TypewriterHistory() }
     var wantEditorFocus by remember { mutableStateOf(true) }
+    var editorFocusTrigger by remember { mutableIntStateOf(0) }
     var textFieldValue by remember {
         mutableStateOf(TextFieldValue(text = pane.text, selection = TextRange.Zero))
     }
     var lastSyncedPaneText by remember { mutableStateOf(pane.text) }
     var forceSyncFromPane by remember { mutableStateOf(false) }
     var dirtyForPause by remember { mutableStateOf(false) }
+    var editRevision by remember { mutableIntStateOf(0) }
     var savedBanner by remember { mutableStateOf(TypewriterSavedBanner()) }
     var manualSaveTrigger by remember { mutableIntStateOf(0) }
     var handledManualSaveTrigger by remember { mutableIntStateOf(0) }
@@ -119,6 +142,10 @@ fun TypewriterScreen(pane: TypewriterPane) {
         lastSyncedPaneText = pane.text
         forceSyncFromPane = false
         if (pane.text != textFieldValue.text) {
+            history.recordDiscreteChange(
+                previousText = textFieldValue.text,
+                previousSelection = textFieldValue.selection,
+            )
             textFieldValue = TextFieldValue(
                 text = pane.text,
                 selection = TextRange(
@@ -127,6 +154,10 @@ fun TypewriterScreen(pane: TypewriterPane) {
                 ),
             )
         }
+    }
+
+    val document = remember(textFieldValue.text, pane.ranks) {
+        analyzeTypewriterLines(textFieldValue.text, pane.ranks)
     }
 
     val triggerSaveNow: () -> Unit = {
@@ -142,19 +173,80 @@ fun TypewriterScreen(pane: TypewriterPane) {
         dirtyForPause = false
         forceSyncFromPane = true
         savedBanner = savedBanner.copy(shown = false)
+        wantEditorFocus = true
+        editorFocusTrigger += 1
         currentPane.onDiscard()
     }
     val handleValueChange: (TextFieldValue) -> Unit = { newValue ->
-        val previousText = textFieldValue.text
+        val previousValue = textFieldValue
         textFieldValue = newValue
-        if (newValue.text != previousText) {
+        if (newValue.text != previousValue.text) {
+            history.recordTyping(
+                previousText = previousValue.text,
+                previousSelection = previousValue.selection,
+                newText = newValue.text,
+                newSelection = newValue.selection,
+            )
+            editRevision += 1
             dirtyForPause = true
             savedBanner = savedBanner.copy(shown = false)
             currentPane.onTextChange(newValue.text)
+        } else if (newValue.selection != previousValue.selection) {
+            history.onSelectionChanged()
+        }
+    }
+    val handleMoveStory: (StoryMoveResult) -> Unit = { moveResult ->
+        history.recordDiscreteChange(
+            previousText = textFieldValue.text,
+            previousSelection = textFieldValue.selection,
+        )
+        textFieldValue = TextFieldValue(
+            text = moveResult.text,
+            selection = moveResult.selection,
+        )
+        editRevision += 1
+        dirtyForPause = true
+        savedBanner = savedBanner.copy(shown = false)
+        currentPane.onTextChange(moveResult.text)
+    }
+    val performUndo: () -> Unit = {
+        val restored = history.undo(
+            currentText = textFieldValue.text,
+            currentSelection = textFieldValue.selection,
+        )
+        if (restored != null) {
+            textFieldValue = TextFieldValue(
+                text = restored.text,
+                selection = restored.selection,
+            )
+            editRevision += 1
+            dirtyForPause = true
+            savedBanner = savedBanner.copy(shown = false)
+            wantEditorFocus = true
+            editorFocusTrigger += 1
+            currentPane.onTextChange(restored.text)
+        }
+    }
+    val performRedo: () -> Unit = {
+        val restored = history.redo(
+            currentText = textFieldValue.text,
+            currentSelection = textFieldValue.selection,
+        )
+        if (restored != null) {
+            textFieldValue = TextFieldValue(
+                text = restored.text,
+                selection = restored.selection,
+            )
+            editRevision += 1
+            dirtyForPause = true
+            savedBanner = savedBanner.copy(shown = false)
+            wantEditorFocus = true
+            editorFocusTrigger += 1
+            currentPane.onTextChange(restored.text)
         }
     }
 
-    LaunchedEffect(textFieldValue.text, dirtyForPause) {
+    LaunchedEffect(editRevision, dirtyForPause) {
         if (!dirtyForPause) return@LaunchedEffect
         delay(TypewriterPauseMillis)
         dirtyForPause = false
@@ -185,6 +277,17 @@ fun TypewriterScreen(pane: TypewriterPane) {
     }
 
     AdaptiveAppShell(
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            val ctrlOrMeta = event.isCtrlPressed || event.isMetaPressed
+            if (ctrlOrMeta && !event.isAltPressed && event.key == Key.Z) {
+                if (event.type == KeyEventType.KeyDown) {
+                    if (event.isShiftPressed) performRedo() else performUndo()
+                }
+                true
+            } else {
+                false
+            }
+        },
         keys = keys,
         initialFocus = false,
         maxContentWidth = typewriterShellMaxWidth(widthClass),
@@ -257,9 +360,12 @@ fun TypewriterScreen(pane: TypewriterPane) {
                 ) {
                     TypewriterSheet(
                         value = textFieldValue,
+                        document = document,
                         onValueChange = handleValueChange,
+                        onMoveStory = handleMoveStory,
                         ranks = pane.ranks,
                         wantEditorFocus = wantEditorFocus,
+                        focusTrigger = editorFocusTrigger,
                         onEditorFocused = { wantEditorFocus = true },
                         editorMaxWidth = TypewriterEditorMaxWidthWide,
                         modifier = Modifier.weight(1f).padding(top = Space.s6),
@@ -278,9 +384,12 @@ fun TypewriterScreen(pane: TypewriterPane) {
                 ) {
                     TypewriterSheet(
                         value = textFieldValue,
+                        document = document,
                         onValueChange = handleValueChange,
+                        onMoveStory = handleMoveStory,
                         ranks = pane.ranks,
                         wantEditorFocus = wantEditorFocus,
+                        focusTrigger = editorFocusTrigger,
                         onEditorFocused = { wantEditorFocus = true },
                         editorMaxWidth = TypewriterEditorMaxWidthExpanded,
                         modifier = Modifier
@@ -292,9 +401,12 @@ fun TypewriterScreen(pane: TypewriterPane) {
             else -> {
                 TypewriterSheet(
                     value = textFieldValue,
+                    document = document,
                     onValueChange = handleValueChange,
+                    onMoveStory = handleMoveStory,
                     ranks = pane.ranks,
                     wantEditorFocus = wantEditorFocus,
+                    focusTrigger = editorFocusTrigger,
                     onEditorFocused = { wantEditorFocus = true },
                     editorMaxWidth = null,
                     modifier = Modifier.fillMaxWidth().padding(top = Space.s6),
@@ -337,22 +449,39 @@ private fun TypewriterStatus(
     }
 }
 
+private class ActiveRectCache {
+    var lastRect: Rect? = null
+}
+
+private class ActiveStorySwap(
+    val id: Int,
+    val expectedText: String,
+    val movedStoryIndex: Int,
+    val otherStoryIndex: Int,
+    val preMovedTopPx: Float,
+    val preOtherTopPx: Float,
+) {
+    val progress = Animatable(1f)
+}
+
 @Composable
 private fun TypewriterSheet(
     value: TextFieldValue,
+    document: TypewriterDocument,
     onValueChange: (TextFieldValue) -> Unit,
+    onMoveStory: (StoryMoveResult) -> Unit,
     ranks: List<StoryRank>,
     wantEditorFocus: Boolean,
+    focusTrigger: Int,
     onEditorFocused: () -> Unit,
     editorMaxWidth: Dp?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MatutineTheme.colors
     val compactType = rememberMatutineType(WidthClass.Compact)
+    val reducedMotion = LocalReducedMotion.current
+    val glideSpec = tween<Float>(MatutineMotion.glide)
     val focusRequester = remember { FocusRequester() }
-    val document = remember(value.text, ranks) {
-        analyzeTypewriterLines(value.text, ranks)
-    }
     val visualTransformation = remember(ranks, compactType, colors) {
         typewriterVisualTransformation(ranks, compactType, colors)
     }
@@ -360,10 +489,31 @@ private fun TypewriterSheet(
     var editorFocused by remember { mutableStateOf(false) }
     var editorLeftPx by remember { mutableFloatStateOf(0f) }
     var editorWidthPx by remember { mutableFloatStateOf(0f) }
+    var activeSwap by remember { mutableStateOf<ActiveStorySwap?>(null) }
+    var nextSwapId by remember { mutableIntStateOf(0) }
+    val activeRectCache = remember { ActiveRectCache() }
 
-    LaunchedEffect(focusRequester) {
+    val currentValue by rememberUpdatedState(value)
+    val currentDocument by rememberUpdatedState(document)
+    val currentOnMoveStory by rememberUpdatedState(onMoveStory)
+    val currentReducedMotion by rememberUpdatedState(reducedMotion)
+
+    LaunchedEffect(focusRequester, focusTrigger) {
         if (wantEditorFocus) {
             focusRequester.requestFocus()
+        }
+    }
+
+    val validSwap = activeSwap?.takeIf { !reducedMotion && it.expectedText == value.text }
+    LaunchedEffect(validSwap?.id, reducedMotion) {
+        val swap = validSwap
+        if (swap == null) {
+            activeSwap = null
+            return@LaunchedEffect
+        }
+        swap.progress.animateTo(0f, glideSpec)
+        if (activeSwap?.id == swap.id) {
+            activeSwap = null
         }
     }
 
@@ -383,13 +533,23 @@ private fun TypewriterSheet(
             emptyList()
         }
     }
-    val activeBlockRect = layoutDocument?.activeBlockRect(
-        caretOffset = value.selection.end,
-        editorFocused = editorFocused,
-        layoutResult = layoutResult,
-        editorLeftPx = editorLeftPx,
-        editorWidthPx = editorWidthPx,
-    )
+    val currentResult = layoutResult
+    val activeBlockRect = when {
+        !editorFocused || document.text.isBlank() || editorWidthPx <= 0f -> {
+            activeRectCache.lastRect = null
+            null
+        }
+        currentResult != null && currentResult.layoutInput.text.text == document.text -> {
+            document.activeBlockRect(
+                caretOffset = value.selection.end,
+                editorFocused = editorFocused,
+                layoutResult = currentResult,
+                editorLeftPx = editorLeftPx,
+                editorWidthPx = editorWidthPx,
+            ).also { activeRectCache.lastRect = it }
+        }
+        else -> activeRectCache.lastRect
+    }
 
     val editorMinHeight = Space.s20 * 4
     Box(modifier = modifier) {
@@ -417,6 +577,146 @@ private fun TypewriterSheet(
                     if (it.isFocused) onEditorFocused()
                 }
                 .reportsTextFocus()
+                .onPreviewKeyEvent { event ->
+                    val isAltArrow = event.isAltPressed &&
+                        !event.isCtrlPressed &&
+                        !event.isMetaPressed &&
+                        !event.isShiftPressed &&
+                        (event.key == Key.DirectionUp || event.key == Key.DirectionDown)
+                    if (!isAltArrow) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyDown) {
+                        val direction = if (event.key == Key.DirectionUp) {
+                            StoryMoveDirection.Up
+                        } else {
+                            StoryMoveDirection.Down
+                        }
+                        val doc = currentDocument
+                        val moveResult = doc.moveStory(currentValue.selection, direction)
+                        if (moveResult != null) {
+                            val resultBefore = layoutResult
+                            val runningSwap = activeSwap?.takeIf {
+                                !currentReducedMotion && it.expectedText == doc.text
+                            }
+                            val inFlightBands = runningSwap?.let { swap ->
+                                doc.swapBands(
+                                    layoutResult = resultBefore,
+                                    movedStoryIndex = swap.movedStoryIndex,
+                                    otherStoryIndex = swap.otherStoryIndex,
+                                    preMovedTopPx = swap.preMovedTopPx,
+                                    preOtherTopPx = swap.preOtherTopPx,
+                                    progress = swap.progress.value,
+                                )
+                            }
+                            val preMovedTop = if (!currentReducedMotion) {
+                                doc.storyBlockTopPx(
+                                    storyIndex = moveResult.movedFromStoryIndex,
+                                    layoutResult = resultBefore,
+                                    activeBands = inFlightBands,
+                                )
+                            } else {
+                                null
+                            }
+                            val preOtherTop = if (!currentReducedMotion) {
+                                doc.storyBlockTopPx(
+                                    storyIndex = moveResult.movedToStoryIndex,
+                                    layoutResult = resultBefore,
+                                    activeBands = inFlightBands,
+                                )
+                            } else {
+                                null
+                            }
+                            activeSwap = if (preMovedTop != null && preOtherTop != null) {
+                                nextSwapId += 1
+                                ActiveStorySwap(
+                                    id = nextSwapId,
+                                    expectedText = moveResult.text,
+                                    movedStoryIndex = moveResult.movedToStoryIndex,
+                                    otherStoryIndex = moveResult.movedFromStoryIndex,
+                                    preMovedTopPx = preMovedTop,
+                                    preOtherTopPx = preOtherTop,
+                                )
+                            } else {
+                                null
+                            }
+                            currentOnMoveStory(moveResult)
+                        }
+                    }
+                    true
+                }
+                .drawWithContent {
+                    val doc = currentDocument
+                    val swap = activeSwap?.takeIf {
+                        !currentReducedMotion && it.expectedText == doc.text
+                    }
+                    val bands = swap?.let {
+                        doc.swapBands(
+                            layoutResult = layoutResult,
+                            movedStoryIndex = it.movedStoryIndex,
+                            otherStoryIndex = it.otherStoryIndex,
+                            preMovedTopPx = it.preMovedTopPx,
+                            preOtherTopPx = it.preOtherTopPx,
+                            progress = it.progress.value,
+                        )
+                    }
+                    if (bands == null) {
+                        drawContent()
+                    } else {
+                        val bleedPx = TypewriterGlideBleed.toPx()
+                        val left = -bleedPx
+                        val right = size.width + bleedPx
+                        if (bands.cut0 > -bleedPx) {
+                            clipRect(left = left, top = -bleedPx, right = right, bottom = bands.cut0) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        if (bands.cut2 > bands.cut1) {
+                            clipRect(left = left, top = bands.cut1, right = right, bottom = bands.cut2) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        val farBottom = maxOf(size.height, bands.cut3) + bleedPx
+                        if (farBottom > bands.cut3) {
+                            clipRect(left = left, top = bands.cut3, right = right, bottom = farBottom) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                        val firstTop: Float
+                        val firstBottom: Float
+                        val firstDelta: Float
+                        val secondTop: Float
+                        val secondBottom: Float
+                        val secondDelta: Float
+                        if (bands.movedIsUpper) {
+                            firstTop = bands.cut2
+                            firstBottom = bands.cut3
+                            firstDelta = bands.lowerDeltaY
+                            secondTop = bands.cut0
+                            secondBottom = bands.cut1
+                            secondDelta = bands.upperDeltaY
+                        } else {
+                            firstTop = bands.cut0
+                            firstBottom = bands.cut1
+                            firstDelta = bands.upperDeltaY
+                            secondTop = bands.cut2
+                            secondBottom = bands.cut3
+                            secondDelta = bands.lowerDeltaY
+                        }
+                        if (firstBottom > firstTop) {
+                            translate(top = firstDelta) {
+                                clipRect(left = left, top = firstTop, right = right, bottom = firstBottom) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        }
+                        if (secondBottom > secondTop) {
+                            translate(top = secondDelta) {
+                                clipRect(left = left, top = secondTop, right = right, bottom = secondBottom) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        }
+                    }
+                }
                 .semantics { contentDescription = EDITOR_CONTENT_DESCRIPTION }
             BasicTextField(
                 value = value,

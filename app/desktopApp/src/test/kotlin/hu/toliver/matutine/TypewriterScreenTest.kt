@@ -47,11 +47,19 @@ import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.ThemeMode
 import hu.toliver.matutine.ui.theme.WidthClass
 import hu.toliver.matutine.ui.theme.rememberMatutineType
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Delay
+import kotlinx.coroutines.DisposableHandle
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Runnable
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class TypewriterScreenTest {
@@ -445,6 +453,518 @@ class TypewriterScreenTest {
         }
     }
 
+    @Test
+    fun altArrowsSwapStoriesPreserveCaretGlideBothBlocksOver340msAndSnapUnderReducedMotion() {
+        // Construct Story 0 (Lead) and Story 1 (Secondary) with non-overlapping horizontal ink
+        // markers on their 17sp deck lines (whose font size stays 17sp across all story ranks!),
+        // placed well to the right of short headlines/tasks so each x-band isolates one story!
+        val deck0Marker = " ".repeat(28) + "WWWWWWWW"
+        val deck1Marker = " ".repeat(54) + "WWWWWWWW"
+        val glideEdition = Edition(
+            id = "morning-2026-12-04",
+            revision = 1,
+            dayKey = "2026-12-04",
+            role = EditionRole.morning,
+            mastheadName = "Matutine",
+            dateLine = "Friday, 4 December 2026",
+            isSample = false,
+            briefing = "Short.",
+            stories = listOf(
+                EditionStory(
+                    headline = "Lead",
+                    sourceName = "Alpha",
+                    deck = deck0Marker,
+                    sourceUrl = "https://a.example",
+                    rank = StoryRank.lead,
+                ),
+                EditionStory(
+                    headline = "Second",
+                    sourceName = "Beta",
+                    deck = deck1Marker,
+                    sourceUrl = "https://b.example",
+                    rank = StoryRank.secondary,
+                ),
+                EditionStory(
+                    headline = "Third",
+                    sourceName = "Gamma",
+                    deck = "",
+                    sourceUrl = "",
+                    rank = StoryRank.note,
+                ),
+            ),
+            events = listOf(EditionEvent("Standup", "09:00")),
+            tasks = listOf(EditionTask("Task one", completed = false)),
+        )
+        val initialText = EditionTranscript.render(glideEdition)
+        val ranks = listOf(StoryRank.lead, StoryRank.secondary, StoryRank.note)
+        var draft by mutableStateOf(initialText)
+        val savedPayloads = mutableListOf<String>()
+        var reducedMotion by mutableStateOf(false)
+
+        val dispatcher = VirtualDelayDispatcher()
+        val scene = ImageComposeScene(
+            width = 1280,
+            height = 1000,
+            density = Density(1f),
+            coroutineContext = dispatcher,
+        )
+        var clockMs = 0L
+        fun advanceFrames(steps: Int, stepMs: Long = 16L): ImageBitmap {
+            var last: ImageBitmap? = null
+            repeat(steps) {
+                clockMs += stepMs
+                dispatcher.advanceBy(stepMs)
+                last = scene.render(clockMs * 1_000_000L).toComposeImageBitmap()
+                dispatcher.drain()
+            }
+            return assertNotNull(last)
+        }
+        val awtTarget = java.awt.Canvas()
+        fun typedKey(ch: Char): KeyEvent = KeyEvent(
+            key = Key.Unknown,
+            type = KeyEventType.Unknown,
+            codePoint = ch.code,
+            nativeEvent = java.awt.event.KeyEvent(
+                awtTarget,
+                java.awt.event.KeyEvent.KEY_TYPED,
+                0L,
+                0,
+                java.awt.event.KeyEvent.VK_UNDEFINED,
+                ch,
+            ),
+        )
+
+        try {
+            scene.setContent {
+                MatutineTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+                        TypewriterScreen(
+                            TypewriterPane(
+                                text = draft,
+                                saved = false,
+                                error = null,
+                                ranks = ranks,
+                                onTextChange = { draft = it },
+                                onPause = { savedPayloads += it },
+                                onDiscard = { draft = initialText },
+                                onEscape = {},
+                            ),
+                        )
+                    }
+                }
+            }
+
+            // Settle initial render & focus.
+            advanceFrames(steps = 20, stepMs = 16L)
+
+            // Caret starts at offset 0 (in Header): Alt+Down and Alt+Up must do NOTHING.
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyUp, isAltPressed = true))
+            advanceFrames(steps = 70, stepMs = 16L) // > 1100ms
+            assertEquals(initialText, draft, "Alt+Arrow in Header must not modify text")
+            assertEquals(0, savedPayloads.size, "No-op Alt+Arrow must not schedule pause save")
+
+            // Navigate down into Story 0's source line ("Alpha"):
+            // 0: Matutine, 1: Friday, 2: blank, 3: Briefing, 4: Short., 5: blank, 6: Lead, 7: Alpha
+            repeat(7) {
+                scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp))
+                advanceFrames(steps = 1, stepMs = 5L)
+            }
+            // Move right 2 chars to sit at "Al|pha".
+            repeat(2) {
+                scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.DirectionRight, KeyEventType.KeyUp))
+                advanceFrames(steps = 1, stepMs = 5L)
+            }
+            val imgBeforeSwap = advanceFrames(steps = 25, stepMs = 18L)
+
+            // Boundary no-op: Story 0 is the first story, so Alt+Up must do nothing and keep caret put!
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyUp, isAltPressed = true))
+            advanceFrames(steps = 70, stepMs = 16L) // > 1100ms
+            assertEquals(initialText, draft, "Alt+Up at first story must be a no-op")
+            assertEquals(0, savedPayloads.size, "No-op Alt+Up at first story must not trigger pause save")
+
+            // Locate horizontal x-bands of deck0Marker and deck1Marker inside the editor column (x = 320..820).
+            val story0XRange = findInkXCluster(imgBeforeSwap, FrostLight.ink, yRange = 240..380, minX = 320, maxX = 820)
+            val story1XRange = findInkXCluster(imgBeforeSwap, FrostLight.ink, yRange = 380..540, minX = story0XRange.last + 20, maxX = 820)
+            val story0YBefore = assertNotNull(
+                findColorCenterY(imgBeforeSwap, FrostLight.ink, xRange = story0XRange, yRange = 200..650),
+                "Expected Story 0 deck marker ink in x=$story0XRange",
+            )
+            val story1YBefore = assertNotNull(
+                findColorCenterY(imgBeforeSwap, FrostLight.ink, xRange = story1XRange, yRange = 200..650),
+                "Expected Story 1 deck marker ink in x=$story1XRange",
+            )
+            val washBefore = assertNotNull(findColorBounds(imgBeforeSwap, FrostLight.glide))
+            assertTrue(story0YBefore < story1YBefore, "Before swap Story 0 ($story0YBefore) must sit above Story 1 ($story1YBefore)")
+
+            // Press Alt+Down to swap Story 0 and Story 1!
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp, isAltPressed = true))
+
+            // Sample mid-flight at ~90ms and ~170ms (within the 340ms MatutineMotion.glide animation).
+            val imgEarlyMid = advanceFrames(steps = 5, stepMs = 18L) // +90ms
+            val imgHalfMid = advanceFrames(steps = 5, stepMs = 16L) // +170ms total
+
+            // Let 340ms glide finish (~458ms total), BEFORE the 1000ms pause save fires.
+            val imgSettled = advanceFrames(steps = 16, stepMs = 18L) // +458ms total
+            assertEquals(0, savedPayloads.size, "Pause save must wait for full 1000ms debounce")
+
+            val story0YAfter = assertNotNull(
+                findColorCenterY(imgSettled, FrostLight.ink, xRange = story0XRange, yRange = 200..680),
+            )
+            val story1YAfter = assertNotNull(
+                findColorCenterY(imgSettled, FrostLight.ink, xRange = story1XRange, yRange = 200..680),
+            )
+            val washAfter = assertNotNull(findColorBounds(imgSettled, FrostLight.glide))
+            assertTrue(story1YAfter < story0YAfter, "After swap Story 1 ($story1YAfter) must sit above Story 0 ($story0YAfter)")
+
+            // Verify BOTH Story 0 and Story 1 were mid-flight during the 340ms glide!
+            val story0YEarly = assertNotNull(
+                findColorCenterY(imgEarlyMid, FrostLight.ink, xRange = story0XRange, yRange = 200..680),
+            )
+            val story1YEarly = assertNotNull(
+                findColorCenterY(imgEarlyMid, FrostLight.ink, xRange = story1XRange, yRange = 200..680),
+            )
+            val story0YHalf = assertNotNull(
+                findColorCenterY(imgHalfMid, FrostLight.ink, xRange = story0XRange, yRange = 200..680),
+            )
+            val story1YHalf = assertNotNull(
+                findColorCenterY(imgHalfMid, FrostLight.ink, xRange = story1XRange, yRange = 200..680),
+            )
+            val washHalf = assertNotNull(findColorBounds(imgHalfMid, FrostLight.glide))
+
+            assertTrue(
+                story0YBefore < story0YEarly && story0YEarly < story0YHalf && story0YHalf < story0YAfter,
+                "Moved Story 0 must glide downward smoothly: before=$story0YBefore -> 90ms=$story0YEarly -> 170ms=$story0YHalf -> settled=$story0YAfter",
+            )
+            assertTrue(
+                story1YBefore > story1YEarly && story1YEarly > story1YHalf && story1YHalf > story1YAfter,
+                "Counterpart Story 1 must glide upward smoothly: before=$story1YBefore -> 90ms=$story1YEarly -> 170ms=$story1YHalf -> settled=$story1YAfter",
+            )
+            assertTrue(
+                washHalf.first > washBefore.first && washHalf.first < washAfter.first,
+                "GlideHighlight wash must glide alongside moved story: before=${washBefore.first} -> 170ms=${washHalf.first} -> settled=${washAfter.first}",
+            )
+
+            // Advance past 1000ms total since the move -> 1s pause save fires automatically!
+            advanceFrames(steps = 38, stepMs = 16L) // +608ms -> >1060ms since move
+            assertEquals(1, savedPayloads.size, "1s pause auto-save must run after a story move")
+            val swappedOnceText = draft
+            assertEquals(swappedOnceText, savedPayloads.single())
+
+            // Verify caret stayed at exact relative offset ("Al|pha") inside moved Story 0
+            // by typing '!' right now without moving the caret!
+            scene.sendKeyEvent(typedKey('!'))
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertTrue(
+                draft.contains("Al!pha"),
+                "Caret must remain at exact relative offset inside moved story, got:\n$draft",
+            )
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Backspace, KeyEventType.KeyUp))
+            advanceFrames(steps = 2, stepMs = 16L)
+
+            // Move Story 0 down one more time into last story (slot 2), then verify Alt+Down at last story is a no-op.
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp, isAltPressed = true))
+            advanceFrames(steps = 70, stepMs = 16L) // settles + saves
+            val atBottomText = draft
+            val savesAtBottom = savedPayloads.size
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp, isAltPressed = true))
+            advanceFrames(steps = 70, stepMs = 16L)
+            assertEquals(atBottomText, draft, "Alt+Down at last story must be a no-op")
+            assertEquals(savesAtBottom, savedPayloads.size, "No-op Alt+Down at last story must not save")
+
+            // Move back up to slot 1 so Story 0 and Story 1 are adjacent again, then test LocalReducedMotion = true!
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyUp, isAltPressed = true))
+            advanceFrames(steps = 30, stepMs = 18L)
+
+            reducedMotion = true
+            advanceFrames(steps = 2, stepMs = 10L)
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionUp, type = KeyEventType.KeyUp, isAltPressed = true))
+            val imgReducedSnap = advanceFrames(steps = 2, stepMs = 5L) // Only 10ms elapsed!
+            val story0YSnap = assertNotNull(
+                findColorCenterY(imgReducedSnap, FrostLight.ink, xRange = story0XRange, yRange = 200..680),
+            )
+            val story1YSnap = assertNotNull(
+                findColorCenterY(imgReducedSnap, FrostLight.ink, xRange = story1XRange, yRange = 200..680),
+            )
+            assertEquals(initialText, draft)
+            assertTrue(
+                abs(story0YSnap - story0YBefore) <= 2f && abs(story1YSnap - story1YBefore) <= 2f,
+                "Under LocalReducedMotion, both swapped blocks must snap immediately (got $story0YSnap vs $story0YBefore, $story1YSnap vs $story1YBefore)",
+            )
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun ctrlZAndCtrlShiftZUndoAndRedoTypingMovesAndDiscardsAcross200StepsAndAutoSave() {
+        val initialText = EditionTranscript.render(testEdition)
+        val ranks = testEdition.stories.map { it.rank }
+        var draft by mutableStateOf(initialText)
+        val savedPayloads = mutableListOf<String>()
+        var discardClicks = 0
+
+        val dispatcher = VirtualDelayDispatcher()
+        val scene = ImageComposeScene(
+            width = 1280,
+            height = 1000,
+            density = Density(1f),
+            coroutineContext = dispatcher,
+        )
+        var clockMs = 0L
+        fun advanceFrames(steps: Int, stepMs: Long = 16L) {
+            repeat(steps) {
+                clockMs += stepMs
+                dispatcher.advanceBy(stepMs)
+                scene.render(clockMs * 1_000_000L)
+                dispatcher.drain()
+            }
+        }
+        val awtTarget = java.awt.Canvas()
+        fun typedKey(ch: Char): KeyEvent = KeyEvent(
+            key = Key.Unknown,
+            type = KeyEventType.Unknown,
+            codePoint = ch.code,
+            nativeEvent = java.awt.event.KeyEvent(
+                awtTarget,
+                java.awt.event.KeyEvent.KEY_TYPED,
+                0L,
+                0,
+                java.awt.event.KeyEvent.VK_UNDEFINED,
+                ch,
+            ),
+        )
+        fun sendCtrlZ(shift: Boolean = false) {
+            scene.sendKeyEvent(
+                KeyEvent(
+                    key = Key.Z,
+                    type = KeyEventType.KeyDown,
+                    isCtrlPressed = true,
+                    isShiftPressed = shift,
+                ),
+            )
+            scene.sendKeyEvent(
+                KeyEvent(
+                    key = Key.Z,
+                    type = KeyEventType.KeyUp,
+                    isCtrlPressed = true,
+                    isShiftPressed = shift,
+                ),
+            )
+        }
+
+        try {
+            scene.setContent {
+                MatutineTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReducedMotion provides true) {
+                        TypewriterScreen(
+                            TypewriterPane(
+                                text = draft,
+                                saved = false,
+                                error = null,
+                                ranks = ranks,
+                                onTextChange = { draft = it },
+                                onPause = { savedPayloads += it },
+                                onDiscard = {
+                                    discardClicks += 1
+                                    draft = initialText
+                                },
+                                onEscape = {},
+                            ),
+                        )
+                    }
+                }
+            }
+            advanceFrames(steps = 10, stepMs = 16L)
+
+            // 1. Move caret down 8 visual lines (past 2-line wrapped briefing + blank line) into Lead story headline.
+            repeat(8) {
+                scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp))
+                advanceFrames(steps = 1, stepMs = 5L)
+            }
+
+            // 2. Type "BREAKING: " (coalesces into 1 typing undo step).
+            for (ch in "BREAKING: ") {
+                scene.sendKeyEvent(typedKey(ch))
+                advanceFrames(steps = 1, stepMs = 5L)
+            }
+            val afterTyping = draft
+            assertTrue(
+                afterTyping.contains("BREAKING: Central banks signal"),
+                "Expected BREAKING: at Lead headline, got:\n${afterTyping.take(320)}",
+            )
+
+            // 3. Alt+Down to move the edited Lead story down to slot 1 (1 move undo step).
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyDown, isAltPressed = true))
+            scene.sendKeyEvent(KeyEvent(key = Key.DirectionDown, type = KeyEventType.KeyUp, isAltPressed = true))
+            advanceFrames(steps = 2, stepMs = 16L)
+            val afterMove = draft
+            assertTrue(afterMove.indexOf("Tech firms outline") < afterMove.indexOf("BREAKING: Central banks signal"))
+
+            // 4. Click the actual "Discard changes" SecondaryButton in the top-right AppBar!
+            val discardClick = Offset(1040f, 32f)
+            scene.sendPointerEvent(PointerEventType.Press, discardClick)
+            scene.sendPointerEvent(PointerEventType.Release, discardClick)
+            advanceFrames(steps = 3, stepMs = 16L)
+            assertEquals(1, discardClicks, "Expected real click on AppBar Discard changes button")
+            assertEquals(initialText, draft, "Discard changes must revert draft to initialText")
+
+            // 5. Ctrl+Z #1 MUST undo the discard (even after clicking AppBar button!) AND trigger 1s pause save!
+            val savesBeforeUndo = savedPayloads.size
+            sendCtrlZ(shift = false)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(afterMove, draft, "First Ctrl+Z must undo Discard changes")
+            advanceFrames(steps = 70, stepMs = 16L) // > 1100ms
+            assertEquals(savesBeforeUndo + 1, savedPayloads.size, "Undo must schedule 1s pause auto-save")
+            assertEquals(afterMove, savedPayloads.last())
+
+            // Also verify an external pane.text revert (e.g. command/parent discard) is recorded & undoable:
+            draft = initialText
+            advanceFrames(steps = 3, stepMs = 16L)
+            assertEquals(initialText, draft)
+            sendCtrlZ(shift = false)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(afterMove, draft, "Ctrl+Z must also undo external pane.text discard")
+
+            // 6. Ctrl+Z #2 undoes the Alt+Down story move -> back to afterTyping.
+            sendCtrlZ(shift = false)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(afterTyping, draft, "Second Ctrl+Z must undo story move")
+
+            // 7. Ctrl+Z #3 undoes the typed "BREAKING: " -> back to initialText.
+            sendCtrlZ(shift = false)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(initialText, draft, "Third Ctrl+Z must undo typing")
+
+            // Extra Ctrl+Z when stack is empty must be a no-op (never invoking BasicTextField's internal undo).
+            sendCtrlZ(shift = false)
+            advanceFrames(steps = 2, stepMs = 10L)
+            assertEquals(initialText, draft)
+
+            // 8. Ctrl+Shift+Z x3 redoes typing -> move -> discard, and triggers 1s pause save!
+            sendCtrlZ(shift = true)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(afterTyping, draft, "First Ctrl+Shift+Z must redo typing")
+
+            sendCtrlZ(shift = true)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(afterMove, draft, "Second Ctrl+Shift+Z must redo story move")
+
+            val savesBeforeRedo = savedPayloads.size
+            sendCtrlZ(shift = true)
+            advanceFrames(steps = 2, stepMs = 16L)
+            assertEquals(initialText, draft, "Third Ctrl+Shift+Z must redo discard")
+            advanceFrames(steps = 70, stepMs = 16L) // > 1100ms
+            assertEquals(savesBeforeRedo + 1, savedPayloads.size, "Redo must schedule 1s pause auto-save")
+            assertEquals(initialText, savedPayloads.last())
+
+            // 9. Verify 200-step undo cap through real Ctrl+Z presses across 205 Alt-arrow story moves:
+            for (step in 1..25) {
+                scene.sendKeyEvent(KeyEvent(Key.DirectionUp, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.DirectionUp, KeyEventType.KeyUp))
+                advanceFrames(steps = 1, stepMs = 2L)
+            }
+            repeat(8) {
+                scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
+                scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp))
+                advanceFrames(steps = 1, stepMs = 5L)
+            }
+            val moveStates = mutableListOf(draft)
+            for (i in 1..205) {
+                val key = if (i % 2 == 1) Key.DirectionDown else Key.DirectionUp
+                scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyDown, isAltPressed = true))
+                scene.sendKeyEvent(KeyEvent(key = key, type = KeyEventType.KeyUp, isAltPressed = true))
+                advanceFrames(steps = 1, stepMs = 5L)
+                moveStates += draft
+            }
+            assertTrue(moveStates[1] != moveStates[0], "Story moves must alternate state")
+            assertEquals(moveStates[1], draft) // 205 is odd -> swapped state
+
+            // Undo 200 times: goes from moveStates[205] back to moveStates[5] (5 is odd -> swapped state!).
+            // If history were unbounded (>=201), a 201st undo would flip to moveStates[4] (even -> initialText)!
+            repeat(200) {
+                sendCtrlZ(shift = false)
+                advanceFrames(steps = 1, stepMs = 2L)
+            }
+            assertEquals(moveStates[5], draft, "After 200 undos from step 205, state must equal step 5")
+
+            // 201st Ctrl+Z must do NOTHING because history is capped at 200 steps!
+            sendCtrlZ(shift = false)
+            advanceFrames(steps = 2, stepMs = 10L)
+            assertEquals(moveStates[5], draft, "201st Ctrl+Z must not exceed 200-step undo history")
+        } finally {
+            scene.close()
+        }
+    }
+
+    /** Finds the horizontal `(minX..maxX)` span of [target]-colored glyph pixels inside [yRange]. */
+    private fun findInkXCluster(
+        bitmap: ImageBitmap,
+        target: Color,
+        yRange: IntRange,
+        minX: Int = 180,
+        maxX: Int = 820,
+    ): IntRange {
+        val map = bitmap.toPixelMap()
+        var firstX = Int.MAX_VALUE
+        var lastX = Int.MIN_VALUE
+        val clampedY = yRange.first.coerceAtLeast(0)..yRange.last.coerceAtMost(map.height - 1)
+        val clampedX = minX.coerceAtLeast(0)..maxX.coerceAtMost(map.width - 1)
+        for (y in clampedY) {
+            for (x in clampedX) {
+                val c = map[x, y]
+                if (abs(c.red - target.red) < 0.08f &&
+                    abs(c.green - target.green) < 0.08f &&
+                    abs(c.blue - target.blue) < 0.08f
+                ) {
+                    if (x < firstX) firstX = x
+                    if (x > lastX) lastX = x
+                }
+            }
+        }
+        assertTrue(firstX < lastX, "Expected ink cluster in y=$yRange, x=$clampedX")
+        return (firstX - 4)..(lastX + 4)
+    }
+
+    /** Computes the average `y` of [target]-colored glyph pixels within [xRange] and [yRange]. */
+    private fun findColorCenterY(
+        bitmap: ImageBitmap,
+        target: Color,
+        xRange: IntRange,
+        yRange: IntRange,
+    ): Float? {
+        val map = bitmap.toPixelMap()
+        var sumY = 0.0
+        var count = 0
+        val clampedY = yRange.first.coerceAtLeast(0)..yRange.last.coerceAtMost(map.height - 1)
+        val clampedX = xRange.first.coerceAtLeast(0)..xRange.last.coerceAtMost(map.width - 1)
+        for (y in clampedY) {
+            for (x in clampedX) {
+                val c = map[x, y]
+                if (abs(c.red - target.red) < 0.12f &&
+                    abs(c.green - target.green) < 0.12f &&
+                    abs(c.blue - target.blue) < 0.12f
+                ) {
+                    sumY += y
+                    count++
+                }
+            }
+        }
+        return if (count >= 10) (sumY / count).toFloat() else null
+    }
+
     /** Returns `(minY, maxY)` of pixels matching [target] within 1/255 channel rounding, or `null` if absent. */
     private fun findColorBounds(bitmap: ImageBitmap, target: Color): Pair<Int, Int>? {
         val map = bitmap.toPixelMap()
@@ -468,5 +988,62 @@ class TypewriterScreenTest {
             }
         }
         return if (count >= 20) minY to maxY else null
+    }
+}
+
+@OptIn(InternalCoroutinesApi::class, ExperimentalCoroutinesApi::class)
+private class VirtualDelayDispatcher : CoroutineDispatcher(), Delay {
+    private class TimedTask(
+        val wakeAtMs: Long,
+        val action: () -> Unit,
+        var cancelled: Boolean = false,
+    )
+
+    private var nowMs: Long = 0L
+    private val queue = ArrayDeque<Runnable>()
+    private val delayed = mutableListOf<TimedTask>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        queue.addLast(block)
+    }
+
+    override fun scheduleResumeAfterDelay(
+        timeMillis: Long,
+        continuation: CancellableContinuation<Unit>,
+    ) {
+        val task = TimedTask(nowMs + timeMillis.coerceAtLeast(0L), {
+            with(continuation) { resumeUndispatched(Unit) }
+        })
+        delayed += task
+        continuation.invokeOnCancellation { task.cancelled = true }
+    }
+
+    override fun invokeOnTimeout(
+        timeMillis: Long,
+        block: Runnable,
+        context: CoroutineContext,
+    ): DisposableHandle {
+        val task = TimedTask(nowMs + timeMillis.coerceAtLeast(0L), { block.run() })
+        delayed += task
+        return DisposableHandle { task.cancelled = true }
+    }
+
+    fun advanceBy(deltaMs: Long) {
+        nowMs += deltaMs.coerceAtLeast(0L)
+        drain()
+    }
+
+    fun drain() {
+        while (true) {
+            val due = delayed
+                .filter { !it.cancelled && it.wakeAtMs <= nowMs }
+                .sortedBy { it.wakeAtMs }
+            delayed.removeAll { it.cancelled || it.wakeAtMs <= nowMs }
+            due.forEach { it.action() }
+            if (queue.isEmpty() && delayed.none { !it.cancelled && it.wakeAtMs <= nowMs }) break
+            while (queue.isNotEmpty()) {
+                queue.removeFirst().run()
+            }
+        }
     }
 }

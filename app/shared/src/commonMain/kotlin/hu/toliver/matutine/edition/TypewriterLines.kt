@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
@@ -11,9 +12,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.theme.MatutineColors
 import hu.toliver.matutine.ui.theme.MatutineType
+import kotlin.time.TimeSource
 
 /** Bleed of the typewriter's `glide` wash past the active block's bounds (spec section 4.4). */
 val TypewriterGlideBleed: Dp = 22.dp
+
+/** Maximum number of undo steps retained in the typewriter session (Story 4.3). */
+const val TypewriterHistoryMaxSteps: Int = 200
+
+/** Contiguous single-character typing window coalesced into one undo step. */
+internal const val TypewriterTypingCoalesceMillis: Long = 800L
+
+private const val SwapEdgeBandPadPx: Float = 16f
 
 const val TYPEWRITER_RANK_LEAD: String = "Lead"
 const val TYPEWRITER_RANK_SECONDARY: String = "Secondary"
@@ -101,6 +111,192 @@ data class TypewriterRankLabel(
     val topPx: Float,
 )
 
+enum class StoryMoveDirection(val step: Int) {
+    Up(-1),
+    Down(1),
+}
+
+data class StoryMoveResult(
+    val text: String,
+    val selection: TextRange,
+    val movedFromStoryIndex: Int,
+    val movedToStoryIndex: Int,
+)
+
+/**
+ * Partition of `BasicTextField`'s vertical coordinate space during a 340ms story-swap glide:
+ * `(-inf, cut0)` stationary above, `[cut0, cut1)` upper swapped story translated by [upperDeltaY],
+ * `[cut1, cut2)` stationary middle (empty when stories are adjacent), `[cut2, cut3)` lower swapped
+ * story translated by [lowerDeltaY], and `[cut3, +inf)` stationary below.
+ */
+data class TypewriterSwapBands(
+    val cut0: Float,
+    val cut1: Float,
+    val cut2: Float,
+    val cut3: Float,
+    val upperDeltaY: Float,
+    val lowerDeltaY: Float,
+    val movedIsUpper: Boolean,
+)
+
+data class TypewriterHistoryEntry(
+    val text: String,
+    val selection: TextRange,
+) {
+    fun clampedSelection(): TextRange = TextRange(
+        start = selection.start.coerceIn(0, text.length),
+        end = selection.end.coerceIn(0, text.length),
+    )
+}
+
+/**
+ * Bounded undo/redo stack for the typewriter (Story 4.3). Coalesces contiguous single-character
+ * typing within [coalesceWindowMillis] while keeping every story move, newline/block edit and
+ * discard as an atomic undo step, capped at [maxSteps].
+ */
+class TypewriterHistory(
+    val maxSteps: Int = TypewriterHistoryMaxSteps,
+    private val coalesceWindowMillis: Long = TypewriterTypingCoalesceMillis,
+    private val clockMillis: () -> Long = defaultMonotonicClockMillis(),
+) {
+    private enum class CoalesceKind { None, Insert, Delete }
+
+    private val undoEntries = ArrayDeque<TypewriterHistoryEntry>()
+    private val redoEntries = ArrayDeque<TypewriterHistoryEntry>()
+    private var coalesceKind: CoalesceKind = CoalesceKind.None
+    private var lastTypingMillis: Long = 0L
+    private var lastExpectedCaret: Int = -1
+
+    val undoCount: Int get() = undoEntries.size
+    val redoCount: Int get() = redoEntries.size
+    val canUndo: Boolean get() = undoEntries.isNotEmpty()
+    val canRedo: Boolean get() = redoEntries.isNotEmpty()
+
+    /** Resets typing coalescing when the caret or selection moves without changing text. */
+    fun onSelectionChanged() {
+        coalesceKind = CoalesceKind.None
+        lastExpectedCaret = -1
+    }
+
+    /** Records an interactive text edit from `BasicTextField`, coalescing contiguous character runs. */
+    fun recordTyping(
+        previousText: String,
+        previousSelection: TextRange,
+        newText: String,
+        newSelection: TextRange,
+    ) {
+        if (newText == previousText) return
+        redoEntries.clear()
+        val now = clockMillis()
+        val detectedKind = classifySingleCharEdit(
+            previousText = previousText,
+            previousSelection = previousSelection,
+            newText = newText,
+            newSelection = newSelection,
+        )
+        val canCoalesce = undoEntries.isNotEmpty() &&
+            detectedKind != CoalesceKind.None &&
+            detectedKind == coalesceKind &&
+            previousSelection.collapsed &&
+            previousSelection.end == lastExpectedCaret &&
+            now >= lastTypingMillis &&
+            (now - lastTypingMillis) <= coalesceWindowMillis
+
+        if (!canCoalesce) {
+            pushUndo(TypewriterHistoryEntry(previousText, previousSelection))
+        }
+        if (detectedKind != CoalesceKind.None && newSelection.collapsed) {
+            coalesceKind = detectedKind
+            lastTypingMillis = now
+            lastExpectedCaret = newSelection.end
+        } else {
+            onSelectionChanged()
+        }
+    }
+
+    /** Records an atomic step (Alt-arrow story move or Discard changes) without coalescing. */
+    fun recordDiscreteChange(
+        previousText: String,
+        previousSelection: TextRange,
+    ) {
+        redoEntries.clear()
+        onSelectionChanged()
+        pushUndo(TypewriterHistoryEntry(previousText, previousSelection))
+    }
+
+    /** Pops the latest undo step and records the current state for [redo], or returns `null`. */
+    fun undo(
+        currentText: String,
+        currentSelection: TextRange,
+    ): TypewriterHistoryEntry? {
+        if (undoEntries.isEmpty()) return null
+        onSelectionChanged()
+        val target = undoEntries.removeLast()
+        redoEntries.addLast(TypewriterHistoryEntry(currentText, currentSelection))
+        return TypewriterHistoryEntry(target.text, target.clampedSelection())
+    }
+
+    /** Pops the latest redo step and records the current state for [undo], or returns `null`. */
+    fun redo(
+        currentText: String,
+        currentSelection: TextRange,
+    ): TypewriterHistoryEntry? {
+        if (redoEntries.isEmpty()) return null
+        onSelectionChanged()
+        val target = redoEntries.removeLast()
+        pushUndo(TypewriterHistoryEntry(currentText, currentSelection))
+        return TypewriterHistoryEntry(target.text, target.clampedSelection())
+    }
+
+    private fun pushUndo(entry: TypewriterHistoryEntry) {
+        if (maxSteps <= 0) return
+        undoEntries.addLast(entry)
+        while (undoEntries.size > maxSteps) {
+            undoEntries.removeFirst()
+        }
+    }
+
+    private fun classifySingleCharEdit(
+        previousText: String,
+        previousSelection: TextRange,
+        newText: String,
+        newSelection: TextRange,
+    ): CoalesceKind {
+        if (!previousSelection.collapsed || !newSelection.collapsed) return CoalesceKind.None
+        if (newText.length == previousText.length + 1) {
+            val pos = previousSelection.end
+            if (pos in 0..previousText.length && newSelection.end == pos + 1) {
+                val ch = newText[pos]
+                if (ch != '\n' && ch != '\r' &&
+                    previousText.regionMatches(0, newText, 0, pos) &&
+                    previousText.regionMatches(pos, newText, pos + 1, previousText.length - pos)
+                ) {
+                    return CoalesceKind.Insert
+                }
+            }
+        } else if (newText.length == previousText.length - 1) {
+            val pos = newSelection.end
+            if (pos in 0..newText.length &&
+                (pos == previousSelection.end - 1 || pos == previousSelection.end)
+            ) {
+                val ch = previousText[pos]
+                if (ch != '\n' && ch != '\r' &&
+                    previousText.regionMatches(0, newText, 0, pos) &&
+                    previousText.regionMatches(pos + 1, newText, pos, newText.length - pos)
+                ) {
+                    return CoalesceKind.Delete
+                }
+            }
+        }
+        return CoalesceKind.None
+    }
+}
+
+private fun defaultMonotonicClockMillis(): () -> Long {
+    val mark = TimeSource.Monotonic.markNow()
+    return { mark.elapsedNow().inWholeMilliseconds }
+}
+
 data class TypewriterDocument(
     val text: String,
     val lines: List<TypewriterLine>,
@@ -122,6 +318,156 @@ data class TypewriterDocument(
         if (text.isBlank()) return null
         val blockIdx = lineAtOffset(offset)?.blockIndex ?: return null
         return blocks.getOrNull(blockIdx)
+    }
+
+    /**
+     * Swaps the story block holding `selection.end` with the adjacent story in [direction],
+     * preserving exact relative offsets inside the moved block and leaving every delimiter and
+     * non-story block untouched. Returns `null` outside story blocks or at the first/last story.
+     */
+    fun moveStory(
+        selection: TextRange,
+        direction: StoryMoveDirection,
+    ): StoryMoveResult? {
+        val movedBlock = blockAtOffset(selection.end) ?: return null
+        if (movedBlock.kind != TypewriterBlockKind.Story) return null
+        val stories = blocks.filter { it.kind == TypewriterBlockKind.Story }
+        val fromIdx = movedBlock.storyIndex ?: return null
+        val toIdx = fromIdx + direction.step
+        if (toIdx !in stories.indices) return null
+        val otherBlock = stories[toIdx]
+
+        val upper = if (direction.step < 0) otherBlock else movedBlock
+        val lower = if (direction.step < 0) movedBlock else otherBlock
+
+        val prefix = text.substring(0, upper.startOffset)
+        val upperText = text.substring(upper.startOffset, upper.endOffset)
+        val middle = text.substring(upper.endOffset, lower.startOffset)
+        val lowerText = text.substring(lower.startOffset, lower.endOffset)
+        val suffix = text.substring(lower.endOffset, text.length)
+
+        val swappedText = buildString(text.length) {
+            append(prefix)
+            append(lowerText)
+            append(middle)
+            append(upperText)
+            append(suffix)
+        }
+
+        val newMovedStart = if (direction.step < 0) {
+            upper.startOffset
+        } else {
+            upper.startOffset + lowerText.length + middle.length
+        }
+        val movedLength = movedBlock.endOffset - movedBlock.startOffset
+        val relEnd = (selection.end - movedBlock.startOffset).coerceIn(0, movedLength)
+        val newEnd = newMovedStart + relEnd
+        val newStart = if (selection.start in movedBlock.startOffset..movedBlock.endOffset) {
+            newMovedStart + (selection.start - movedBlock.startOffset)
+        } else {
+            newEnd
+        }
+        return StoryMoveResult(
+            text = swappedText,
+            selection = TextRange(newStart, newEnd),
+            movedFromStoryIndex = fromIdx,
+            movedToStoryIndex = toIdx,
+        )
+    }
+
+    /**
+     * Visual top `y` of the story at [storyIndex] in [layoutResult], accounting for any in-flight
+     * [activeBands] displacement so rapid consecutive moves continue smoothly from mid-flight.
+     */
+    fun storyBlockTopPx(
+        storyIndex: Int,
+        layoutResult: TextLayoutResult?,
+        activeBands: TypewriterSwapBands? = null,
+    ): Float? {
+        val result = layoutResult ?: return null
+        if (result.lineCount == 0 || result.layoutInput.text.text != text) return null
+        val block = blocks.firstOrNull {
+            it.kind == TypewriterBlockKind.Story && it.storyIndex == storyIndex
+        } ?: return null
+        val rawTop = result.getLineTop(result.getLineForOffset(block.startOffset))
+        val bands = activeBands ?: return rawTop
+        return when {
+            rawTop >= bands.cut0 && rawTop < bands.cut1 -> rawTop + bands.upperDeltaY
+            rawTop >= bands.cut2 && rawTop < bands.cut3 -> rawTop + bands.lowerDeltaY
+            else -> rawTop
+        }
+    }
+
+    /**
+     * Computes the vertical clip bands and animated displacements (`progress` from `1f` down to
+     * `0f`) for the two swapped stories in post-swap [layoutResult].
+     */
+    fun swapBands(
+        layoutResult: TextLayoutResult?,
+        movedStoryIndex: Int,
+        otherStoryIndex: Int,
+        preMovedTopPx: Float,
+        preOtherTopPx: Float,
+        progress: Float,
+    ): TypewriterSwapBands? {
+        if (progress <= 0f) return null
+        val result = layoutResult ?: return null
+        if (result.lineCount == 0 || result.layoutInput.text.text != text) return null
+
+        val movedBlock = blocks.firstOrNull {
+            it.kind == TypewriterBlockKind.Story && it.storyIndex == movedStoryIndex
+        } ?: return null
+        val otherBlock = blocks.firstOrNull {
+            it.kind == TypewriterBlockKind.Story && it.storyIndex == otherStoryIndex
+        } ?: return null
+        if (movedBlock.blockIndex == otherBlock.blockIndex) return null
+
+        val movedIsUpper = movedBlock.blockIndex < otherBlock.blockIndex
+        val upperBlock = if (movedIsUpper) movedBlock else otherBlock
+        val lowerBlock = if (movedIsUpper) otherBlock else movedBlock
+
+        val upperTop = result.getLineTop(result.getLineForOffset(upperBlock.startOffset))
+        val upperBottom = result.getLineBottom(result.getLineForOffset(upperBlock.endOffset))
+        val lowerTop = result.getLineTop(result.getLineForOffset(lowerBlock.startOffset))
+        val lowerBottom = result.getLineBottom(result.getLineForOffset(lowerBlock.endOffset))
+
+        val prevBlock = blocks.getOrNull(upperBlock.blockIndex - 1)
+        val prevBottom = prevBlock?.let { result.getLineBottom(result.getLineForOffset(it.endOffset)) }
+        val cut0 = if (prevBottom != null) (prevBottom + upperTop) * 0.5f else upperTop - SwapEdgeBandPadPx
+
+        val cut1: Float
+        val cut2: Float
+        if (lowerBlock.blockIndex == upperBlock.blockIndex + 1) {
+            val mid = (upperBottom + lowerTop) * 0.5f
+            cut1 = mid
+            cut2 = mid
+        } else {
+            val firstMid = blocks[upperBlock.blockIndex + 1]
+            val lastMid = blocks[lowerBlock.blockIndex - 1]
+            val firstMidTop = result.getLineTop(result.getLineForOffset(firstMid.startOffset))
+            val lastMidBottom = result.getLineBottom(result.getLineForOffset(lastMid.endOffset))
+            cut1 = (upperBottom + firstMidTop) * 0.5f
+            cut2 = (lastMidBottom + lowerTop) * 0.5f
+        }
+
+        val nextBlock = blocks.getOrNull(lowerBlock.blockIndex + 1)
+        val nextTop = nextBlock?.let { result.getLineTop(result.getLineForOffset(it.startOffset)) }
+        val cut3 = if (nextTop != null) (lowerBottom + nextTop) * 0.5f else lowerBottom + SwapEdgeBandPadPx
+
+        val movedNewTop = if (movedIsUpper) upperTop else lowerTop
+        val otherNewTop = if (movedIsUpper) lowerTop else upperTop
+        val movedDeltaY = (preMovedTopPx - movedNewTop) * progress
+        val otherDeltaY = (preOtherTopPx - otherNewTop) * progress
+
+        return TypewriterSwapBands(
+            cut0 = cut0,
+            cut1 = cut1,
+            cut2 = cut2,
+            cut3 = cut3,
+            upperDeltaY = if (movedIsUpper) movedDeltaY else otherDeltaY,
+            lowerDeltaY = if (movedIsUpper) otherDeltaY else movedDeltaY,
+            movedIsUpper = movedIsUpper,
+        )
     }
 
     /** Rank gutter entries positioned at each story headline's top `y` in [layoutResult]. */
