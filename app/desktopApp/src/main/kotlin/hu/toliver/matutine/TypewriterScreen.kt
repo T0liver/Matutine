@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,24 +29,39 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import hu.toliver.matutine.edition.StoryRank
 import hu.toliver.matutine.edition.TypewriterAsideWidth
 import hu.toliver.matutine.edition.TypewriterEditorMaxWidthExpanded
 import hu.toliver.matutine.edition.TypewriterEditorMaxWidthWide
+import hu.toliver.matutine.edition.TypewriterGlideBleed
 import hu.toliver.matutine.edition.TypewriterPane
 import hu.toliver.matutine.edition.TypewriterPauseMillis
 import hu.toliver.matutine.edition.TypewriterRankGutterWidth
+import hu.toliver.matutine.edition.TypewriterRankLabel
 import hu.toliver.matutine.edition.TypewriterSavedBanner
+import hu.toliver.matutine.edition.analyzeTypewriterLines
 import hu.toliver.matutine.edition.nextTypewriterSavedBanner
 import hu.toliver.matutine.edition.typewriterShellMaxWidth
+import hu.toliver.matutine.edition.typewriterVisualTransformation
 import hu.toliver.matutine.ui.components.Hairline
 import hu.toliver.matutine.ui.components.KeyHint
 import hu.toliver.matutine.ui.components.KeyShortcut
@@ -55,6 +71,7 @@ import hu.toliver.matutine.ui.components.SavedIndicator
 import hu.toliver.matutine.ui.components.SavedVisibleMillis
 import hu.toliver.matutine.ui.components.SecondaryButton
 import hu.toliver.matutine.ui.components.SubHeader
+import hu.toliver.matutine.ui.components.paper.GlideHighlight
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
@@ -67,6 +84,8 @@ import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.Space
 import hu.toliver.matutine.ui.theme.WidthClass
 import hu.toliver.matutine.ui.theme.rememberIsWide
+import hu.toliver.matutine.ui.theme.rememberMatutineType
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private const val TYPEWRITER_TITLE = "Typewriter"
@@ -85,11 +104,30 @@ fun TypewriterScreen(pane: TypewriterPane) {
     val currentPane by rememberUpdatedState(pane)
     val widthClass = LocalWidthClass.current
     val isWide = rememberIsWide()
-    val focusRequester = remember { FocusRequester() }
+    var wantEditorFocus by remember { mutableStateOf(true) }
+    var textFieldValue by remember {
+        mutableStateOf(TextFieldValue(text = pane.text, selection = TextRange.Zero))
+    }
+    var lastSyncedPaneText by remember { mutableStateOf(pane.text) }
+    var forceSyncFromPane by remember { mutableStateOf(false) }
     var dirtyForPause by remember { mutableStateOf(false) }
     var savedBanner by remember { mutableStateOf(TypewriterSavedBanner()) }
     var manualSaveTrigger by remember { mutableIntStateOf(0) }
     var handledManualSaveTrigger by remember { mutableIntStateOf(0) }
+
+    if (pane.text != lastSyncedPaneText || forceSyncFromPane) {
+        lastSyncedPaneText = pane.text
+        forceSyncFromPane = false
+        if (pane.text != textFieldValue.text) {
+            textFieldValue = TextFieldValue(
+                text = pane.text,
+                selection = TextRange(
+                    start = textFieldValue.selection.start.coerceIn(0, pane.text.length),
+                    end = textFieldValue.selection.end.coerceIn(0, pane.text.length),
+                ),
+            )
+        }
+    }
 
     val triggerSaveNow: () -> Unit = {
         dirtyForPause = false
@@ -102,25 +140,25 @@ fun TypewriterScreen(pane: TypewriterPane) {
     }
     val triggerDiscard: () -> Unit = {
         dirtyForPause = false
+        forceSyncFromPane = true
         savedBanner = savedBanner.copy(shown = false)
         currentPane.onDiscard()
     }
-    val handleTextChange: (String) -> Unit = { newText ->
-        if (newText != currentPane.text) {
+    val handleValueChange: (TextFieldValue) -> Unit = { newValue ->
+        val previousText = textFieldValue.text
+        textFieldValue = newValue
+        if (newValue.text != previousText) {
             dirtyForPause = true
             savedBanner = savedBanner.copy(shown = false)
+            currentPane.onTextChange(newValue.text)
         }
-        currentPane.onTextChange(newText)
     }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-    }
-    LaunchedEffect(pane.text, dirtyForPause) {
+    LaunchedEffect(textFieldValue.text, dirtyForPause) {
         if (!dirtyForPause) return@LaunchedEffect
         delay(TypewriterPauseMillis)
         dirtyForPause = false
-        currentPane.onPause(pane.text)
+        currentPane.onPause(textFieldValue.text)
     }
     LaunchedEffect(pane.saved, pane.error, manualSaveTrigger) {
         val manualRequested = manualSaveTrigger != handledManualSaveTrigger
@@ -148,9 +186,15 @@ fun TypewriterScreen(pane: TypewriterPane) {
 
     AdaptiveAppShell(
         keys = keys,
+        initialFocus = false,
         maxContentWidth = typewriterShellMaxWidth(widthClass),
         bar = {
-            Column(modifier = Modifier.fillMaxWidth().background(MatutineTheme.colors.bg)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MatutineTheme.colors.bg)
+                    .onFocusChanged { if (it.hasFocus) wantEditorFocus = false },
+            ) {
                 AppBar(
                     start = BarStart.Back(
                         title = TYPEWRITER_TITLE,
@@ -212,9 +256,11 @@ fun TypewriterScreen(pane: TypewriterPane) {
                     horizontalArrangement = Arrangement.spacedBy(Space.s12),
                 ) {
                     TypewriterSheet(
-                        text = pane.text,
-                        onTextChange = handleTextChange,
-                        focusRequester = focusRequester,
+                        value = textFieldValue,
+                        onValueChange = handleValueChange,
+                        ranks = pane.ranks,
+                        wantEditorFocus = wantEditorFocus,
+                        onEditorFocused = { wantEditorFocus = true },
                         editorMaxWidth = TypewriterEditorMaxWidthWide,
                         modifier = Modifier.weight(1f).padding(top = Space.s6),
                     )
@@ -231,9 +277,11 @@ fun TypewriterScreen(pane: TypewriterPane) {
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     TypewriterSheet(
-                        text = pane.text,
-                        onTextChange = handleTextChange,
-                        focusRequester = focusRequester,
+                        value = textFieldValue,
+                        onValueChange = handleValueChange,
+                        ranks = pane.ranks,
+                        wantEditorFocus = wantEditorFocus,
+                        onEditorFocused = { wantEditorFocus = true },
                         editorMaxWidth = TypewriterEditorMaxWidthExpanded,
                         modifier = Modifier
                             .widthIn(max = TypewriterRankGutterWidth + TypewriterEditorMaxWidthExpanded)
@@ -243,9 +291,11 @@ fun TypewriterScreen(pane: TypewriterPane) {
             }
             else -> {
                 TypewriterSheet(
-                    text = pane.text,
-                    onTextChange = handleTextChange,
-                    focusRequester = focusRequester,
+                    value = textFieldValue,
+                    onValueChange = handleValueChange,
+                    ranks = pane.ranks,
+                    wantEditorFocus = wantEditorFocus,
+                    onEditorFocused = { wantEditorFocus = true },
                     editorMaxWidth = null,
                     modifier = Modifier.fillMaxWidth().padding(top = Space.s6),
                 )
@@ -289,31 +339,131 @@ private fun TypewriterStatus(
 
 @Composable
 private fun TypewriterSheet(
-    text: String,
-    onTextChange: (String) -> Unit,
-    focusRequester: FocusRequester,
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    ranks: List<StoryRank>,
+    wantEditorFocus: Boolean,
+    onEditorFocused: () -> Unit,
     editorMaxWidth: Dp?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MatutineTheme.colors
+    val compactType = rememberMatutineType(WidthClass.Compact)
+    val focusRequester = remember { FocusRequester() }
+    val document = remember(value.text, ranks) {
+        analyzeTypewriterLines(value.text, ranks)
+    }
+    val visualTransformation = remember(ranks, compactType, colors) {
+        typewriterVisualTransformation(ranks, compactType, colors)
+    }
+    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var editorFocused by remember { mutableStateOf(false) }
+    var editorLeftPx by remember { mutableFloatStateOf(0f) }
+    var editorWidthPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(focusRequester) {
+        if (wantEditorFocus) {
+            focusRequester.requestFocus()
+        }
+    }
+
+    val layoutDocument = remember(document, layoutResult, ranks) {
+        val currentResult = layoutResult
+        when {
+            document.text.isBlank() || currentResult == null -> null
+            currentResult.layoutInput.text.text == document.text -> document
+            else -> analyzeTypewriterLines(currentResult.layoutInput.text.text, ranks)
+        }
+    }
+    val rankLabels = remember(layoutDocument, layoutResult) {
+        val currentResult = layoutResult
+        if (layoutDocument != null && currentResult != null) {
+            layoutDocument.rankLabels(currentResult)
+        } else {
+            emptyList()
+        }
+    }
+    val activeBlockRect = layoutDocument?.activeBlockRect(
+        caretOffset = value.selection.end,
+        editorFocused = editorFocused,
+        layoutResult = layoutResult,
+        editorLeftPx = editorLeftPx,
+        editorWidthPx = editorWidthPx,
+    )
+
     val editorMinHeight = Space.s20 * 4
-    Row(modifier = modifier) {
-        // Rank labels arrive in Story 4.2.
-        Box(modifier = Modifier.width(TypewriterRankGutterWidth))
-        val editorModifier = Modifier
-            .weight(1f)
-            .let { if (editorMaxWidth != null) it.widthIn(max = editorMaxWidth) else it }
-            .heightIn(min = editorMinHeight)
-            .focusRequester(focusRequester)
-            .reportsTextFocus()
-            .semantics { contentDescription = EDITOR_CONTENT_DESCRIPTION }
-        BasicTextField(
-            value = text,
-            onValueChange = onTextChange,
-            textStyle = MatutineTheme.type.reading.copy(color = colors.ink),
-            cursorBrush = SolidColor(colors.sig),
-            modifier = editorModifier,
+    Box(modifier = modifier) {
+        GlideHighlight(
+            target = activeBlockRect,
+            modifier = Modifier.matchParentSize(),
+            bleed = TypewriterGlideBleed,
         )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            TypewriterRankGutter(
+                labels = rankLabels,
+                style = compactType.meta.copy(color = colors.ink2),
+            )
+            val editorModifier = Modifier
+                .weight(1f)
+                .let { if (editorMaxWidth != null) it.widthIn(max = editorMaxWidth) else it }
+                .heightIn(min = editorMinHeight)
+                .onGloballyPositioned { coords ->
+                    editorLeftPx = coords.positionInParent().x
+                    editorWidthPx = coords.size.width.toFloat()
+                }
+                .focusRequester(focusRequester)
+                .onFocusChanged {
+                    editorFocused = it.isFocused
+                    if (it.isFocused) onEditorFocused()
+                }
+                .reportsTextFocus()
+                .semantics { contentDescription = EDITOR_CONTENT_DESCRIPTION }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                textStyle = compactType.reading.copy(
+                    color = colors.ink,
+                    lineHeight = TextUnit.Unspecified,
+                ),
+                cursorBrush = SolidColor(colors.sig),
+                visualTransformation = visualTransformation,
+                onTextLayout = { layoutResult = it },
+                modifier = editorModifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TypewriterRankGutter(
+    labels: List<TypewriterRankLabel>,
+    style: TextStyle,
+) {
+    Layout(
+        content = {
+            labels.forEach { label ->
+                BasicText(
+                    text = label.text,
+                    style = style,
+                )
+            }
+        },
+        modifier = Modifier.width(TypewriterRankGutterWidth),
+    ) { measurables, constraints ->
+        val endPadPx = Space.s4.roundToPx()
+        val maxChildWidth = (constraints.maxWidth - endPadPx).coerceAtLeast(0)
+        val childConstraints = Constraints(maxWidth = maxChildWidth)
+        val placeables = measurables.map { it.measure(childConstraints) }
+        val maxBottom = placeables.indices.maxOfOrNull { idx ->
+            labels[idx].topPx.roundToInt().coerceAtLeast(0) + placeables[idx].height
+        } ?: 0
+        layout(constraints.maxWidth, maxBottom.coerceAtLeast(constraints.minHeight)) {
+            placeables.forEachIndexed { idx, placeable ->
+                val x = (constraints.maxWidth - endPadPx - placeable.width).coerceAtLeast(0)
+                val y = labels[idx].topPx.roundToInt().coerceAtLeast(0)
+                placeable.placeRelative(x, y)
+            }
+        }
     }
 }
 

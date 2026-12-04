@@ -154,4 +154,31 @@ class TypewriterPaneTest {
         assertFalse(inFlight.shown)
         assertEquals(1, inFlight.event)
     }
+
+    @Test
+    fun ranksDefaultToEmptyAndPreserveProvidedSlots() {
+        val defaultPane = TypewriterPane(
+            text = "Matutine",
+            saved = false,
+            error = null,
+            onTextChange = {},
+            onPause = {},
+            onDiscard = {},
+            onEscape = {},
+        )
+        assertTrue(defaultPane.ranks.isEmpty())
+
+        val slots = listOf(StoryRank.lead, StoryRank.secondary, StoryRank.secondary, StoryRank.note)
+        val rankedPane = TypewriterPane(
+            text = "Matutine",
+            saved = false,
+            error = null,
+            onTextChange = {},
+            onPause = {},
+            onDiscard = {},
+            onEscape = {},
+            ranks = slots,
+        )
+        assertEquals(slots, rankedPane.ranks)
+    }
 }

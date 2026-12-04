@@ -15,6 +15,7 @@ class TypewriterPane(
     val onEscape: () -> Unit,
     val canDiscard: Boolean = true,
     val onSaveNow: () -> Unit = { onPause(text) },
+    val ranks: List<StoryRank> = emptyList(),
 )
 
 /** Pause length before the typewriter auto-saves after typing stops. */
