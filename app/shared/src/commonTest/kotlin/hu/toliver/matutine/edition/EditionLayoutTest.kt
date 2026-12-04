@@ -1,12 +1,30 @@
 package hu.toliver.matutine.edition
 
 import androidx.compose.ui.unit.dp
+import hu.toliver.matutine.ui.theme.WidthClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class EditionLayoutTest {
+
+    @Test
+    fun widthClassNotPlatformDecidesTheWideLayout() {
+        assertTrue(editionUsesWideLayout(WidthClass.Expanded))
+        assertFalse(editionUsesWideLayout(WidthClass.Medium))
+        assertFalse(editionUsesWideLayout(WidthClass.Compact))
+    }
+
+    @Test
+    fun railAndStoryColumnsFollowTheWidthRules() {
+        assertEquals(300.dp, editionRailWidth(wideWindow = false))
+        assertEquals(340.dp, editionRailWidth(wideWindow = true))
+        assertEquals(744.dp - 300.dp - 64.dp, editionMainColumnWidth(744.dp, 300.dp))
+        assertFalse(editionStoriesInTwoColumns(wideWindow = false, mainColumnWidth = 599.dp))
+        assertTrue(editionStoriesInTwoColumns(wideWindow = false, mainColumnWidth = 600.dp))
+        assertTrue(editionStoriesInTwoColumns(wideWindow = true, mainColumnWidth = 500.dp))
+    }
 
     @Test
     fun wideLayoutRequiresDesktopWidthAndNotForcedSingleColumn() {

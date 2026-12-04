@@ -6,22 +6,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,8 +42,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -53,7 +49,28 @@ import hu.toliver.matutine.browser.openUrl
 import hu.toliver.matutine.theme.EditionThemeColors
 import hu.toliver.matutine.theme.LocalMatutineEditionTypography
 import hu.toliver.matutine.theme.MatutineEditionTypography
-import hu.toliver.matutine.theme.NewsprintColors
+import hu.toliver.matutine.ui.components.QuietButton
+import hu.toliver.matutine.ui.components.SecondaryButton
+import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
+import hu.toliver.matutine.ui.components.shell.AppBar
+import hu.toliver.matutine.ui.components.shell.BarStart
+import hu.toliver.matutine.ui.components.shell.Command
+import hu.toliver.matutine.ui.components.shell.CommandField
+import hu.toliver.matutine.ui.components.shell.CommandSource
+import hu.toliver.matutine.ui.components.shell.MenuAction
+import hu.toliver.matutine.ui.components.shell.MoreActions
+import hu.toliver.matutine.ui.components.shell.ShellScope
+import hu.toliver.matutine.ui.components.shell.commandSourceOf
+import hu.toliver.matutine.ui.components.shell.rememberDocked
+import hu.toliver.matutine.ui.icons.MatutineIcons
+import hu.toliver.matutine.ui.theme.InputKind
+import hu.toliver.matutine.ui.theme.LocalInputKind
+import hu.toliver.matutine.ui.theme.Space
+import hu.toliver.matutine.ui.theme.WidthClass
+import hu.toliver.matutine.ui.theme.rememberIsWide
+
+/** The name the bar shows before the page has an edition of its own to name. */
+private const val DEFAULT_MASTHEAD_NAME = "Matutine"
 
 @Composable
 fun EditionScreen(
@@ -76,46 +93,68 @@ fun EditionScreen(
     tasksReadOnly: Boolean = readOnly,
     onOpenAdmin: (() -> Unit)? = null,
     lightEdit: LightEditHooks? = null,
+    menuShowsInterests: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val typography = LocalMatutineEditionTypography.current
-    when (state) {
-        EditionUiState.Loading -> LoadingEdition(modifier)
-        is EditionUiState.SampleLoadFailed -> SampleLoadError(onRetrySample, typography, modifier)
-        is EditionUiState.MissingMorning -> EmptyFrontPage(
-            generating = state.generating,
-            notice = state.notice,
-            onOpenSettings = onOpenSettings,
-            readOnly = readOnly,
-            typography = typography,
-            modifier = modifier,
-        )
-        is EditionUiState.OtherError -> OtherError(state.message, typography, modifier)
-        is EditionUiState.Ready -> EditionContent(
-            edition = state.edition,
-            generating = state.generating,
-            notice = state.notice,
-            taskSaved = state.taskSaved,
-            showNoTopicLine = showNoTopicLine,
-            onOpenInterests = onOpenInterests,
-            onOpenSettings = onOpenSettings,
-            onToggleTask = onToggleTask,
-            onAddTask = onAddTask,
-            calendarPermissionOff = calendarPermissionOff,
-            onOpenCalendarPermission = onOpenCalendarPermission,
-            editionLayoutId = editionLayoutId,
-            onOpenTypewriter = onOpenTypewriter,
-            sameDayExtras = sameDayExtras,
-            onNewEditionNow = onNewEditionNow,
-            onOpenExtra = onOpenExtra,
-            onOpenMorning = onOpenMorning,
-            readOnly = readOnly,
-            tasksReadOnly = tasksReadOnly,
-            onOpenAdmin = onOpenAdmin,
-            lightEdit = lightEdit,
-            typography = typography,
-            modifier = modifier,
-        )
+    // The width class, not the platform, decides the layout (D3). The layout id has no second
+    // layout yet, so it only has to keep resolving.
+    editionForceSingleColumnForLayout(editionLayoutId)
+
+    val ready = state as? EditionUiState.Ready
+    val actions = EditionBarActions(
+        onSettings = if (readOnly) null else onOpenSettings,
+        onAdmin = onOpenAdmin?.takeIf { readOnly },
+        onNewEditionNow = if (!readOnly && ready != null) onNewEditionNow else null,
+        generating = ready?.generating == true,
+        onTypewriter = if (ready != null) onOpenTypewriter else null,
+        onInterests = if (ready != null && menuShowsInterests) onOpenInterests else null,
+    )
+    val commands = remember(actions) { actions.commandSource() }
+    val hasMasthead = state is EditionUiState.Ready || state is EditionUiState.MissingMorning
+    val barName = ready?.edition?.mastheadName?.takeIf { it.isNotBlank() } ?: DEFAULT_MASTHEAD_NAME
+
+    AdaptiveAppShell(
+        modifier = modifier,
+        commands = commands,
+        bar = {
+            EditionBar(
+                name = barName,
+                nameOnPage = hasMasthead,
+                actions = actions,
+                commands = commands,
+            )
+        },
+    ) {
+        when (state) {
+            EditionUiState.Loading -> LoadingEdition()
+            is EditionUiState.SampleLoadFailed -> SampleLoadError(onRetrySample, typography)
+            is EditionUiState.MissingMorning -> EmptyFrontPage(
+                generating = state.generating,
+                notice = state.notice,
+                typography = typography,
+            )
+            is EditionUiState.OtherError -> OtherError(state.message, typography)
+            is EditionUiState.Ready -> EditionContent(
+                edition = state.edition,
+                generating = state.generating,
+                notice = state.notice,
+                taskSaved = state.taskSaved,
+                showNoTopicLine = showNoTopicLine,
+                onOpenInterests = onOpenInterests,
+                onToggleTask = onToggleTask,
+                onAddTask = onAddTask,
+                calendarPermissionOff = calendarPermissionOff,
+                onOpenCalendarPermission = onOpenCalendarPermission,
+                sameDayExtras = sameDayExtras,
+                onOpenExtra = onOpenExtra,
+                onOpenMorning = onOpenMorning,
+                readOnly = readOnly,
+                tasksReadOnly = tasksReadOnly,
+                lightEdit = lightEdit,
+                typography = typography,
+            )
+        }
     }
 }
 
@@ -127,14 +166,100 @@ data class LightEditHooks(
     val onDiscard: () -> Unit,
 )
 
+/**
+ * What the bar can do for the open state. A `null` action is not offered. Which of them are drawn
+ * in the bar and which sit behind More is decided by the width class (spec section 4.1, "Bar per
+ * width class").
+ */
+private data class EditionBarActions(
+    val onSettings: (() -> Unit)?,
+    val onAdmin: (() -> Unit)?,
+    val onNewEditionNow: (() -> Unit)?,
+    val generating: Boolean,
+    val onTypewriter: (() -> Unit)?,
+    val onInterests: (() -> Unit)?,
+) {
+    /** More holds Typewriter, New edition now (busy while generating) and Interests, in that order. */
+    fun moreActions(): List<MenuAction> = buildList {
+        onTypewriter?.let { add(MenuAction(TYPEWRITER_LABEL, MatutineIcons.Keyboard, it)) }
+        onNewEditionNow?.let { add(MenuAction(NEW_EDITION_NOW_LABEL, MatutineIcons.Refresh, it, busy = generating)) }
+        onInterests?.let { add(MenuAction(INTERESTS_LABEL, MatutineIcons.Tag, it)) }
+    }
+
+    /**
+     * The command field's rows: the actions of the bar, so every one of them is reachable at
+     * Expanded. Story 3.6 replaces this with the front page's full command list.
+     */
+    fun commandSource(): CommandSource {
+        val commands = buildList {
+            onSettings?.let { add(Command("settings", SETTINGS_LABEL, MatutineIcons.Sliders, run = it)) }
+            onAdmin?.let { add(Command("admin", ADMIN_LABEL, MatutineIcons.Sliders, run = it)) }
+            onNewEditionNow?.let { add(Command("new-edition", NEW_EDITION_NOW_LABEL, MatutineIcons.Refresh, run = it)) }
+            onTypewriter?.let { add(Command("typewriter", TYPEWRITER_LABEL, MatutineIcons.Keyboard, run = it)) }
+            onInterests?.let { add(Command("interests", INTERESTS_LABEL, MatutineIcons.Tag, run = it)) }
+        }
+        return if (commands.isEmpty()) CommandSource.None else commandSourceOf(commands)
+    }
+}
+
+private const val SETTINGS_LABEL = "Settings"
+private const val ADMIN_LABEL = "Admin"
+private const val NEW_EDITION_NOW_LABEL = "New edition now"
+private const val TYPEWRITER_LABEL = "Typewriter"
+private const val INTERESTS_LABEL = "Interests"
+
+/**
+ * The pinned bar of the front page. The edition name docks into it after 70dp of scroll, when the
+ * masthead is on the page ([nameOnPage]). At Expanded the actions are inline, with the command
+ * field in the middle on a pointer; below that, Settings or Admin stays and the rest sits behind
+ * More.
+ */
 @Composable
-private fun LoadingEdition(modifier: Modifier = Modifier) {
+private fun ShellScope.EditionBar(
+    name: String,
+    nameOnPage: Boolean,
+    actions: EditionBarActions,
+    commands: CommandSource,
+) {
+    val docked = rememberDocked() && nameOnPage
+    val commandField: (@Composable () -> Unit)? =
+        if (commands !== CommandSource.None && inputKind == InputKind.Pointer) {
+            { CommandField(source = commands, keys = emptyList()) }
+        } else {
+            null
+        }
+    AppBar(start = BarStart.Mark(name, docked), center = commandField) {
+        if (widthClass == WidthClass.Expanded) {
+            actions.onTypewriter?.let { QuietButton(TYPEWRITER_LABEL, it, icon = MatutineIcons.Keyboard) }
+            actions.onNewEditionNow?.let {
+                SecondaryButton(
+                    NEW_EDITION_NOW_LABEL,
+                    it,
+                    icon = MatutineIcons.Refresh,
+                    busy = actions.generating,
+                )
+            }
+            ChromeLink(actions)
+        } else {
+            ChromeLink(actions)
+            MoreActions(actions.moreActions())
+        }
+    }
+}
+
+/** Settings, or Admin on the web: the way out of every state. */
+@Composable
+private fun RowScope.ChromeLink(actions: EditionBarActions) {
+    actions.onSettings?.let { QuietButton(SETTINGS_LABEL, it, icon = MatutineIcons.Sliders) }
+    actions.onAdmin?.let { QuietButton(ADMIN_LABEL, it, icon = MatutineIcons.Sliders) }
+}
+
+@Composable
+private fun LoadingEdition() {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(EditionThemeColors.current.paper)
-            .safeContentPadding(),
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Space.s16),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         CircularProgressIndicator(color = EditionThemeColors.current.ink)
@@ -145,21 +270,17 @@ private fun LoadingEdition(modifier: Modifier = Modifier) {
 private fun SampleLoadError(
     onRetry: () -> Unit,
     typography: MatutineEditionTypography,
-    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(NewsprintColors.chrome)
-            .safeContentPadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Space.s6),
     ) {
         Text(
             text = "The sample edition didn't load.",
             style = typography.body.copy(color = EditionThemeColors.current.ink),
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(Space.s4))
         Button(
             onClick = onRetry,
             colors = ButtonDefaults.buttonColors(
@@ -174,14 +295,11 @@ private fun SampleLoadError(
 }
 
 @Composable
-private fun OtherError(message: String, typography: MatutineEditionTypography, modifier: Modifier = Modifier) {
+private fun OtherError(message: String, typography: MatutineEditionTypography) {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(NewsprintColors.chrome)
-            .safeContentPadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = Space.s6),
     ) {
         Text(text = message, style = typography.body)
     }
@@ -191,30 +309,15 @@ private fun OtherError(message: String, typography: MatutineEditionTypography, m
 private fun EmptyFrontPage(
     generating: Boolean,
     notice: String?,
-    onOpenSettings: () -> Unit,
-    readOnly: Boolean,
     typography: MatutineEditionTypography,
-    modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(EditionThemeColors.current.paper)
-            .safeContentPadding()
-            .verticalScroll(scroll)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Space.s4),
+        verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
-        if (!readOnly) {
-            TextButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-            ) {
-                Text(text = "Settings", style = typography.body.copy(color = EditionThemeColors.current.ink))
-            }
-        }
-        Masthead(name = "Matutine", dateLine = "", typography = typography, lightEdit = null)
+        Masthead(name = DEFAULT_MASTHEAD_NAME, dateLine = "", typography = typography, lightEdit = null)
         if (generating) {
             Text(
                 text = EditionCopy.SETTING_TODAYS_EDITION,
@@ -231,174 +334,124 @@ private fun EmptyFrontPage(
 }
 
 @Composable
-private fun EditionContent(
+private fun ShellScope.EditionContent(
     edition: Edition,
     generating: Boolean,
     notice: String?,
     taskSaved: Boolean,
     showNoTopicLine: Boolean,
     onOpenInterests: () -> Unit,
-    onOpenSettings: () -> Unit,
     onToggleTask: (Int) -> Unit,
     onAddTask: (String) -> Unit,
     calendarPermissionOff: Boolean,
     onOpenCalendarPermission: () -> Unit,
-    editionLayoutId: String,
-    onOpenTypewriter: (() -> Unit)?,
-    sameDayExtras: List<Edition>,
-    onNewEditionNow: () -> Unit,
     onOpenExtra: (String) -> Unit,
     onOpenMorning: () -> Unit,
+    sameDayExtras: List<Edition>,
     readOnly: Boolean,
     tasksReadOnly: Boolean,
-    onOpenAdmin: (() -> Unit)?,
     lightEdit: LightEditHooks?,
     typography: MatutineEditionTypography,
-    modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
-    val forceSingleColumn = editionForceSingleColumnForLayout(editionLayoutId)
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(EditionThemeColors.current.paper)
-            .safeContentPadding(),
+    val wide = editionUsesWideLayout(widthClass)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = Space.s4),
+        verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
-        val wide = usesWideEditionLayout(maxWidth, forceSingleColumn)
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(scroll)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (!readOnly) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                    ) {
-                        Text(text = "Settings", style = typography.body.copy(color = EditionThemeColors.current.ink))
-                    }
-                    if (onOpenTypewriter != null) {
-                        TextButton(
-                            onClick = onOpenTypewriter,
-                            modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                        ) {
-                            Text(text = "Typewriter", style = typography.body.copy(color = EditionThemeColors.current.ink))
-                        }
-                    }
-                    TextButton(
-                        onClick = onNewEditionNow,
-                        modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                    ) {
-                        Text(text = "New edition now", style = typography.body.copy(color = EditionThemeColors.current.ink))
-                    }
-                }
-            } else if (onOpenAdmin != null) {
-                TextButton(
-                    onClick = onOpenAdmin,
-                    modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                ) {
-                    Text(text = "Admin", style = typography.body.copy(color = EditionThemeColors.current.ink))
-                }
-            }
-            if (edition.role == EditionRole.extra) {
-                TextButton(
-                    onClick = onOpenMorning,
-                    modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                ) {
-                    Text(
-                        text = "Today's morning edition",
-                        style = typography.body.copy(color = EditionThemeColors.current.ink),
-                    )
-                }
-            }
-            sameDayExtras.forEach { extra ->
-                TextButton(
-                    onClick = { onOpenExtra(extra.id) },
-                    modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                ) {
-                    Text(
-                        text = sameDayExtraLabel(extra),
-                        style = typography.body.copy(color = EditionThemeColors.current.ink),
-                    )
-                }
-            }
-            Masthead(edition.mastheadName, edition.dateLine, typography, lightEdit)
-            if (lightEdit != null) {
-                LightEditStatusRow(lightEdit, typography)
-            }
-            if (generating) {
+        if (edition.role == EditionRole.extra) {
+            TextButton(
+                onClick = onOpenMorning,
+                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
+            ) {
                 Text(
-                    text = EditionCopy.SETTING_TODAYS_EDITION,
-                    style = typography.body,
+                    text = "Today's morning edition",
+                    style = typography.body.copy(color = EditionThemeColors.current.ink),
                 )
             }
-            if (!notice.isNullOrBlank()) {
+        }
+        sameDayExtras.forEach { extra ->
+            TextButton(
+                onClick = { onOpenExtra(extra.id) },
+                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
+            ) {
                 Text(
-                    text = notice,
-                    style = typography.body.copy(color = EditionThemeColors.current.error),
+                    text = sameDayExtraLabel(extra),
+                    style = typography.body.copy(color = EditionThemeColors.current.ink),
                 )
             }
-            edition.sourceNotes.forEach { note ->
+        }
+        Masthead(edition.mastheadName, edition.dateLine, typography, lightEdit)
+        if (lightEdit != null) {
+            LightEditStatusRow(lightEdit, typography)
+        }
+        if (generating) {
+            Text(
+                text = EditionCopy.SETTING_TODAYS_EDITION,
+                style = typography.body,
+            )
+        }
+        if (!notice.isNullOrBlank()) {
+            Text(
+                text = notice,
+                style = typography.body.copy(color = EditionThemeColors.current.error),
+            )
+        }
+        edition.sourceNotes.forEach { note ->
+            Text(
+                text = note,
+                style = typography.body.copy(color = EditionThemeColors.current.error),
+            )
+        }
+        if (edition.isSample) {
+            Text(
+                text = EditionTranscript.SAMPLE,
+                style = typography.kicker.copy(color = EditionThemeColors.current.accent),
+            )
+        } else if (showNoTopicLine && !readOnly) {
+            TextButton(
+                onClick = onOpenInterests,
+                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
+                colors = ButtonDefaults.textButtonColors(contentColor = EditionThemeColors.current.ink),
+            ) {
                 Text(
-                    text = note,
-                    style = typography.body.copy(color = EditionThemeColors.current.error),
+                    text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
+                    style = typography.body.copy(color = EditionThemeColors.current.ink),
                 )
             }
-            if (edition.isSample) {
-                Text(
-                    text = EditionTranscript.SAMPLE,
-                    style = typography.kicker.copy(color = EditionThemeColors.current.accent),
-                )
-            } else if (showNoTopicLine && !readOnly) {
-                TextButton(
-                    onClick = onOpenInterests,
-                    modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                    colors = ButtonDefaults.textButtonColors(contentColor = EditionThemeColors.current.ink),
-                ) {
-                    Text(
-                        text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
-                        style = typography.body.copy(color = EditionThemeColors.current.ink),
-                    )
-                }
-            }
-            if (wide) {
-                WideEditionBody(
-                    edition = edition,
-                    taskSaved = taskSaved,
-                    onToggleTask = onToggleTask,
-                    onAddTask = onAddTask,
-                    calendarPermissionOff = calendarPermissionOff,
-                    onOpenCalendarPermission = onOpenCalendarPermission,
-                    tasksReadOnly = tasksReadOnly,
-                    lightEdit = lightEdit,
-                    typography = typography,
-                )
-            } else {
-                Spacer(Modifier.height(8.dp))
-                BriefingBlock(edition.briefing, typography, lightEdit)
-                StoryBlock(edition.stories, typography, lightEdit)
-                CalendarBlock(edition.events, calendarPermissionOff, onOpenCalendarPermission, typography, lightEdit)
-                TaskBlock(
-                    tasks = edition.tasks,
-                    taskSaved = taskSaved,
-                    onToggleTask = onToggleTask,
-                    onAddTask = onAddTask,
-                    tasksReadOnly = tasksReadOnly,
-                    typography = typography,
-                )
-            }
+        }
+        if (wide) {
+            WideEditionBody(
+                edition = edition,
+                taskSaved = taskSaved,
+                onToggleTask = onToggleTask,
+                onAddTask = onAddTask,
+                calendarPermissionOff = calendarPermissionOff,
+                onOpenCalendarPermission = onOpenCalendarPermission,
+                tasksReadOnly = tasksReadOnly,
+                lightEdit = lightEdit,
+                typography = typography,
+            )
+        } else {
+            Spacer(Modifier.height(Space.s2))
+            BriefingBlock(edition.briefing, typography, lightEdit)
+            StoryBlock(edition.stories, typography, lightEdit)
+            CalendarBlock(edition.events, calendarPermissionOff, onOpenCalendarPermission, typography, lightEdit)
+            TaskBlock(
+                tasks = edition.tasks,
+                taskSaved = taskSaved,
+                onToggleTask = onToggleTask,
+                onAddTask = onAddTask,
+                tasksReadOnly = tasksReadOnly,
+                typography = typography,
+            )
         }
     }
 }
 
 @Composable
-private fun WideEditionBody(
+private fun ShellScope.WideEditionBody(
     edition: Edition,
     taskSaved: Boolean,
     onToggleTask: (Int) -> Unit,
@@ -409,17 +462,24 @@ private fun WideEditionBody(
     lightEdit: LightEditHooks?,
     typography: MatutineEditionTypography,
 ) {
-    Spacer(Modifier.height(8.dp))
+    val wideWindow = rememberIsWide()
+    val railWidth = editionRailWidth(wideWindow)
+    val twoColumns = editionStoriesInTwoColumns(wideWindow, editionMainColumnWidth(contentWidth, railWidth))
+    Spacer(Modifier.height(Space.s2))
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(Space.s8),
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.s4),
         ) {
             BriefingBlock(edition.briefing, typography, lightEdit)
-            StoryBlockTwoColumns(edition.stories, typography, lightEdit)
+            if (twoColumns) {
+                StoryBlockTwoColumns(edition.stories, typography, lightEdit)
+            } else {
+                StoryBlock(edition.stories, typography, lightEdit)
+            }
         }
         VerticalDivider(
             modifier = Modifier.fillMaxHeight(),
@@ -427,8 +487,8 @@ private fun WideEditionBody(
             color = EditionThemeColors.current.rule,
         )
         Column(
-            modifier = Modifier.width(EditionRailWidth),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.width(railWidth),
+            verticalArrangement = Arrangement.spacedBy(Space.s4),
         ) {
             CalendarBlock(edition.events, calendarPermissionOff, onOpenCalendarPermission, typography, lightEdit)
             TaskBlock(
@@ -615,7 +675,7 @@ private fun StoryRow(
         StoryRank.note -> typography.note
     }
     val accessible = "${story.sourceName}: ${story.headline}"
-    val touchTarget = if (editionForceSingleColumn()) {
+    val touchTarget = if (LocalInputKind.current == InputKind.Touch) {
         Modifier.minimumInteractiveComponentSize()
     } else {
         Modifier
@@ -800,7 +860,7 @@ private fun TaskRow(
     onToggle: () -> Unit,
     readOnly: Boolean,
 ) {
-    val touchTarget = if (editionForceSingleColumn()) {
+    val touchTarget = if (LocalInputKind.current == InputKind.Touch) {
         Modifier.minimumInteractiveComponentSize()
     } else {
         Modifier

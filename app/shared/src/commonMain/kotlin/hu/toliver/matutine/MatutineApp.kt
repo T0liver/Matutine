@@ -248,6 +248,7 @@ fun MatutineApp(
                         showsNoTopicLine(it.edition.isSample, viewModel.topics)
                     } == true,
                     onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = false) },
+                    menuShowsInterests = serverLink == null,
                     onToggleTask = viewModel::toggleTask,
                     onAddTask = viewModel::addTask,
                     calendarPermissionOff = ready?.let {
