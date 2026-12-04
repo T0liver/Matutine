@@ -1,44 +1,83 @@
 package hu.toliver.matutine.settings
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.edition.EditionCopy
-import hu.toliver.matutine.edition.chromeControlMinHeight
+import hu.toliver.matutine.edition.EditionTranscript
 import hu.toliver.matutine.edition.topicsFromInterests
-import hu.toliver.matutine.theme.LocalMatutineEditionTypography
-import hu.toliver.matutine.theme.NewsprintColors
+import hu.toliver.matutine.ui.components.AddField
+import hu.toliver.matutine.ui.components.AppIconButton
+import hu.toliver.matutine.ui.components.AppTextField
+import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
+import hu.toliver.matutine.ui.components.GroupHeader
+import hu.toliver.matutine.ui.components.KeyShortcut
+import hu.toliver.matutine.ui.components.PrimaryButton
+import hu.toliver.matutine.ui.components.RemovableChip
+import hu.toliver.matutine.ui.components.SavedIndicator
+import hu.toliver.matutine.ui.components.SecondaryButton
+import hu.toliver.matutine.ui.components.ToggleChip
+import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
+import hu.toliver.matutine.ui.components.shell.AppBar
+import hu.toliver.matutine.ui.components.shell.BarStart
+import hu.toliver.matutine.ui.components.shell.Command
+import hu.toliver.matutine.ui.components.shell.CommandField
+import hu.toliver.matutine.ui.components.shell.CommandSource
+import hu.toliver.matutine.ui.components.shell.FooterBar
+import hu.toliver.matutine.ui.components.shell.KeyBinding
+import hu.toliver.matutine.ui.components.shell.LocalTextFocus
+import hu.toliver.matutine.ui.components.shell.PlatformBackHandler
+import hu.toliver.matutine.ui.components.shell.commandSourceOf
+import hu.toliver.matutine.ui.components.shell.queryWords
+import hu.toliver.matutine.ui.icons.MatutineIcons
+import hu.toliver.matutine.ui.theme.InputKind
+import hu.toliver.matutine.ui.theme.LocalInputKind
+import hu.toliver.matutine.ui.theme.MatutineMotion
+import hu.toliver.matutine.ui.theme.MatutineTheme
+import hu.toliver.matutine.ui.theme.Space
+import hu.toliver.matutine.ui.theme.ThemeMode
+import hu.toliver.matutine.ui.theme.WidthClass
+import hu.toliver.matutine.ui.theme.readingMeasure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal val InterestChoices: List<String> = listOf(
     "Video games",
@@ -56,11 +95,149 @@ internal val InterestChoices: List<String> = listOf(
 internal const val ADD_ANOTHER = "Add another"
 internal const val SAVE_TOPICS = "Save"
 
+private const val INTERESTS_TITLE = "Interests"
+private const val BACK_LABEL = "Back"
+private const val ADD_OWN_TOPIC_LABEL = "Add your own topic"
+private const val DAY_LINES_HELP = "Each line counts like a topic until you remove it."
+private const val REMOVE_LINE_DESCRIPTION = "Remove this line"
+private const val TOPICS_APPLY_NOTE = "Topics apply from the next edition."
+
+private const val ADD_TOPIC_PREFIX = "Add topic: "
+private const val REMOVE_TOPIC_PREFIX = "Remove topic: "
+private const val ADD_OWN_TOPIC_PREFIX = "Add a topic: "
+private const val OPEN_QUOTE = "“"
+private const val CLOSE_QUOTE = "”"
+private const val DYNAMIC_COMMAND_MIN_QUERY = 2
+private const val DYNAMIC_CHOICE_COMMAND_LIMIT = 3
+
+private const val THEME_DARK_LABEL = "Theme: Dark"
+private const val THEME_LIGHT_LABEL = "Theme: Light"
+private const val THEME_SYSTEM_LABEL = "Theme: Follow system"
+
+/** The form is 640dp wide at Medium and Expanded (8 * 80dp). */
+private val InterestsFormMaxWidth: Dp = Space.s20 * 8
+
+/** Day lines save 600ms after typing stops, or immediately on blur / Done (spec section 4.3). */
+internal val DAY_LINE_DEBOUNCE_MILLIS: Long = MatutineMotion.standard.durationMillis * 3L
+
+private val EscapeShortcut = KeyShortcut(key = Key.Escape, label = "Esc")
+
+internal enum class InterestQuestion { Topics, DayLines }
+
+private data class DayLineEntry(val id: Int, val text: String)
+
 internal data class InterestDraft(
     val selected: List<String>,
     val freeLine: String,
     val dayLines: List<String>,
 )
+
+@Stable
+internal class InterestsDraftController(initialPersistedTopics: List<String>) {
+    var lastPersistedTopics by mutableStateOf(initialPersistedTopics)
+    var pendingDayLineSave by mutableStateOf(false)
+        private set
+
+    var showSavedQ1 by mutableStateOf(false)
+        private set
+    var savedCountQ1 by mutableIntStateOf(0)
+        private set
+    var errorQ1 by mutableStateOf<String?>(null)
+        private set
+
+    var showSavedQ2 by mutableStateOf(false)
+        private set
+    var savedCountQ2 by mutableIntStateOf(0)
+        private set
+    var errorQ2 by mutableStateOf<String?>(null)
+        private set
+
+    val saveMutex = Mutex()
+    private var lastAttemptSucceeded: Boolean = true
+
+    fun markDayLinePending() {
+        pendingDayLineSave = true
+    }
+
+    fun shouldReturnImmediatelyOnBack(hasDraftSaver: Boolean): Boolean =
+        !hasDraftSaver || (!pendingDayLineSave && !saveMutex.isLocked)
+
+    suspend fun save(
+        question: InterestQuestion,
+        currentTopics: () -> List<String>,
+        saver: suspend (List<String>) -> Boolean,
+    ): Boolean = saveMutex.withLock {
+        saveLocked(question, currentTopics, saver)
+    }
+
+    suspend fun flushOnBack(
+        currentTopics: () -> List<String>,
+        saver: suspend (List<String>) -> Boolean,
+    ): Boolean = saveMutex.withLock {
+        if (pendingDayLineSave) {
+            saveLocked(InterestQuestion.DayLines, currentTopics, saver)
+        } else {
+            val ok = lastAttemptSucceeded
+            // Once Back has surfaced an in-flight failure on screen, a subsequent Back press leaves.
+            lastAttemptSucceeded = true
+            ok
+        }
+    }
+
+    private suspend fun saveLocked(
+        question: InterestQuestion,
+        currentTopics: () -> List<String>,
+        saver: suspend (List<String>) -> Boolean,
+    ): Boolean {
+        if (question == InterestQuestion.DayLines) {
+            pendingDayLineSave = false
+        }
+        val target = currentTopics()
+        val hasQuestionError = when (question) {
+            InterestQuestion.Topics -> errorQ1 != null
+            InterestQuestion.DayLines -> errorQ2 != null
+        }
+        if (target == lastPersistedTopics && !hasQuestionError) {
+            lastAttemptSucceeded = true
+            return true
+        }
+        val ok = try {
+            saver(target)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            false
+        }
+        lastAttemptSucceeded = ok
+        if (ok) {
+            lastPersistedTopics = target
+            errorQ1 = null
+            errorQ2 = null
+            when (question) {
+                InterestQuestion.Topics -> {
+                    savedCountQ1 += 1
+                    showSavedQ1 = true
+                }
+                InterestQuestion.DayLines -> {
+                    savedCountQ2 += 1
+                    showSavedQ2 = true
+                }
+            }
+        } else {
+            when (question) {
+                InterestQuestion.Topics -> {
+                    showSavedQ1 = false
+                    errorQ1 = EditionTranscript.SAVE_FAILED
+                }
+                InterestQuestion.DayLines -> {
+                    showSavedQ2 = false
+                    errorQ2 = EditionTranscript.SAVE_FAILED
+                }
+            }
+        }
+        return ok
+    }
+}
 
 internal fun draftFromTopics(topics: List<String>): InterestDraft {
     val known = InterestChoices.toSet()
@@ -78,175 +255,503 @@ internal fun draftFromTopics(topics: List<String>): InterestDraft {
     )
 }
 
+internal fun dayLineSemanticLabel(index: Int): String = "Day line ${index + 1}"
+
+internal fun removableTopicDescription(topic: String): String = "Remove $topic"
+
+internal fun interestsKeyBindings(onBack: () -> Unit): List<KeyBinding> = listOf(
+    KeyBinding(EscapeShortcut, BACK_LABEL, run = onBack),
+)
+
+internal fun interestsCommandSource(
+    selected: List<String>,
+    freeLine: String,
+    onBack: () -> Unit,
+    onToggleChoice: (String) -> Unit,
+    onAddOwnTopic: (String) -> Unit,
+    onRemoveOwnTopic: () -> Unit,
+    themeMode: ThemeMode? = null,
+    onSelectTheme: ((ThemeMode) -> Unit)? = null,
+): CommandSource {
+    val staticCommands = buildList {
+        add(Command("back", BACK_LABEL, MatutineIcons.Back, EscapeShortcut, aliases = "return close", run = onBack))
+        if (themeMode != null && onSelectTheme != null) {
+            listOf(
+                Command("theme-dark", THEME_DARK_LABEL, MatutineIcons.Moon, aliases = "night appearance", run = { onSelectTheme(ThemeMode.Dark) }) to ThemeMode.Dark,
+                Command("theme-light", THEME_LIGHT_LABEL, MatutineIcons.Sun, aliases = "day appearance", run = { onSelectTheme(ThemeMode.Light) }) to ThemeMode.Light,
+                Command("theme-system", THEME_SYSTEM_LABEL, MatutineIcons.Monitor, aliases = "auto appearance", run = { onSelectTheme(ThemeMode.System) }) to ThemeMode.System,
+            ).filter { (_, mode) -> mode != themeMode }.forEach { add(it.first) }
+        }
+    }
+    return commandSourceOf(staticCommands) { query ->
+        interestsDynamicCommands(
+            query = query,
+            selected = selected,
+            freeLine = freeLine,
+            onToggleChoice = onToggleChoice,
+            onAddOwnTopic = onAddOwnTopic,
+            onRemoveOwnTopic = onRemoveOwnTopic,
+        )
+    }
+}
+
+internal fun interestsDynamicCommands(
+    query: String,
+    selected: List<String>,
+    freeLine: String,
+    onToggleChoice: (String) -> Unit,
+    onAddOwnTopic: (String) -> Unit,
+    onRemoveOwnTopic: () -> Unit,
+): List<Command> {
+    val trimmed = query.trim()
+    if (trimmed.length < DYNAMIC_COMMAND_MIN_QUERY) return emptyList()
+    val words = queryWords(trimmed)
+    if (words.isEmpty()) return emptyList()
+    return buildList {
+        val choiceMatches = buildList {
+            InterestChoices.forEach { choice ->
+                val haystack = choice.lowercase()
+                if (words.all { it in haystack }) {
+                    if (choice in selected) {
+                        add(Command("remove-$choice", REMOVE_TOPIC_PREFIX + choice, MatutineIcons.Close, run = { onToggleChoice(choice) }))
+                    } else {
+                        add(Command("add-$choice", ADD_TOPIC_PREFIX + choice, MatutineIcons.Plus, run = { onToggleChoice(choice) }))
+                    }
+                }
+            }
+            if (freeLine.isNotBlank() && words.all { it in freeLine.lowercase() }) {
+                add(Command("remove-own", REMOVE_TOPIC_PREFIX + freeLine, MatutineIcons.Close, run = onRemoveOwnTopic))
+            }
+        }
+        addAll(choiceMatches.take(DYNAMIC_CHOICE_COMMAND_LIMIT))
+        val isChoice = InterestChoices.any { it.equals(trimmed, ignoreCase = true) }
+        val isOwn = freeLine.isNotBlank() && freeLine.equals(trimmed, ignoreCase = true)
+        if (!isChoice && !isOwn) {
+            add(Command("add-own-query", "$ADD_OWN_TOPIC_PREFIX$OPEN_QUOTE$trimmed$CLOSE_QUOTE", MatutineIcons.Plus, run = { onAddOwnTopic(trimmed) }))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InterestsScreen(
     topics: List<String>,
     onSave: (List<String>) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onSaveDraft: (suspend (List<String>) -> Boolean)? = null,
+    themeMode: ThemeMode? = null,
+    onSelectTheme: ((ThemeMode) -> Unit)? = null,
 ) {
-    val typography = LocalMatutineEditionTypography.current
-    val controlHeight = chromeControlMinHeight()
-    val draft = remember(topics) { draftFromTopics(topics) }
-    var selected by remember(topics) { mutableStateOf(draft.selected) }
-    var freeLine by remember(topics) { mutableStateOf(draft.freeLine) }
-    var dayLines by remember(topics) { mutableStateOf(draft.dayLines) }
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(NewsprintColors.chrome)
-            .safeContentPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(text = "Interests", style = typography.story.copy(color = NewsprintColors.ink))
-        Text(
-            text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
-            style = typography.body.copy(color = NewsprintColors.ink),
+    val colors = MatutineTheme.colors
+    val pointer = LocalInputKind.current == InputKind.Pointer
+    val scope = rememberCoroutineScope()
+
+    val initialDraft = remember { draftFromTopics(topics) }
+    var hydratedTopics by remember { mutableStateOf(topics) }
+    var hasLocalEdits by remember { mutableStateOf(false) }
+
+    var nextDayLineId by remember { mutableIntStateOf(initialDraft.dayLines.size) }
+    var selected by remember { mutableStateOf(initialDraft.selected) }
+    var freeLine by remember { mutableStateOf(initialDraft.freeLine) }
+    var dayLineEntries by remember {
+        mutableStateOf(initialDraft.dayLines.mapIndexed { index, text -> DayLineEntry(index, text) })
+    }
+
+    val draftController = remember {
+        InterestsDraftController(
+            initialPersistedTopics = topicsFromInterests(
+                selectedChoices = initialDraft.selected,
+                freeLine = initialDraft.freeLine,
+                dayLines = initialDraft.dayLines,
+            ),
         )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            InterestChoices.forEach { choice ->
-                val on = choice in selected
-                val shape = RoundedCornerShape(4.dp)
-                Box(
-                    modifier = Modifier
-                        .height(controlHeight)
-                        .clip(shape)
-                        .background(if (on) NewsprintColors.ink else NewsprintColors.field)
-                        .then(
-                            if (on) {
-                                Modifier
-                            } else {
-                                Modifier.border(1.dp, NewsprintColors.ink, shape)
-                            },
-                        )
-                        .toggleable(
-                            value = on,
-                            role = Role.Checkbox,
-                            onValueChange = { checked ->
-                                selected = if (checked) selected + choice else selected - choice
-                            },
-                        )
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = choice,
-                        style = typography.body.copy(
-                            color = if (on) NewsprintColors.paper else NewsprintColors.ink,
-                        ),
-                    )
+    }
+
+    if (!hasLocalEdits && topics != hydratedTopics) {
+        val updatedDraft = draftFromTopics(topics)
+        hydratedTopics = topics
+        selected = updatedDraft.selected
+        freeLine = updatedDraft.freeLine
+        dayLineEntries = updatedDraft.dayLines.map { line -> DayLineEntry(nextDayLineId++, line) }
+        draftController.lastPersistedTopics = topicsFromInterests(
+            selectedChoices = updatedDraft.selected,
+            freeLine = updatedDraft.freeLine,
+            dayLines = updatedDraft.dayLines,
+        )
+    }
+
+    var dayLineTypingRevision by remember { mutableIntStateOf(0) }
+    var pendingFocusDayLineId by remember { mutableStateOf<Int?>(null) }
+    var backFlushInProgress by remember { mutableStateOf(false) }
+    val dayLineFocusRequesters = remember { mutableStateMapOf<Int, FocusRequester>() }
+
+    val currentTopics: () -> List<String> = {
+        topicsFromInterests(
+            selectedChoices = selected,
+            freeLine = freeLine,
+            dayLines = dayLineEntries.map { it.text },
+        )
+    }
+
+    val currentOnSaveDraft by rememberUpdatedState(onSaveDraft)
+    val currentOnBack by rememberUpdatedState(onBack)
+
+    val requestSave: (InterestQuestion) -> Unit = { question ->
+        val saver = currentOnSaveDraft
+        if (saver != null) {
+            scope.launch {
+                draftController.save(question, currentTopics, saver)
+            }
+        }
+    }
+
+    val handleBack: () -> Unit = {
+        val saver = currentOnSaveDraft
+        if (draftController.shouldReturnImmediatelyOnBack(hasDraftSaver = saver != null)) {
+            currentOnBack()
+        } else if (!backFlushInProgress && saver != null) {
+            backFlushInProgress = true
+            scope.launch {
+                try {
+                    if (draftController.flushOnBack(currentTopics, saver)) {
+                        currentOnBack()
+                    }
+                } finally {
+                    backFlushInProgress = false
                 }
             }
         }
-        TopicLine(
-            value = freeLine,
-            onValueChange = { freeLine = it },
-            controlHeight = controlHeight,
+    }
+
+    PlatformBackHandler(enabled = onSaveDraft != null, onBack = handleBack)
+
+    LaunchedEffect(dayLineTypingRevision) {
+        if (dayLineTypingRevision == 0 || currentOnSaveDraft == null) return@LaunchedEffect
+        delay(DAY_LINE_DEBOUNCE_MILLIS)
+        requestSave(InterestQuestion.DayLines)
+    }
+
+    LaunchedEffect(pendingFocusDayLineId, dayLineEntries) {
+        val targetId = pendingFocusDayLineId ?: return@LaunchedEffect
+        val requester = dayLineFocusRequesters[targetId] ?: return@LaunchedEffect
+        withFrameNanos { }
+        try {
+            requester.requestFocus()
+        } catch (_: IllegalStateException) {
+            // The field left composition before focus landed.
+        }
+        pendingFocusDayLineId = null
+    }
+
+    val toggleChoice: (String) -> Unit = { choice ->
+        hasLocalEdits = true
+        selected = if (choice in selected) selected - choice else selected + choice
+        requestSave(InterestQuestion.Topics)
+    }
+
+    val addOwnTopic: (String) -> Boolean = { raw ->
+        val entry = raw.trim()
+        if (entry.isEmpty()) {
+            false
+        } else {
+            hasLocalEdits = true
+            val knownChoice = InterestChoices.firstOrNull { it.equals(entry, ignoreCase = true) }
+            if (knownChoice != null) {
+                if (knownChoice !in selected) selected = selected + knownChoice
+            } else {
+                // One own topic until Story 5.3 stores own topics and day lines apart.
+                freeLine = entry
+            }
+            requestSave(InterestQuestion.Topics)
+            true
+        }
+    }
+
+    val removeOwnTopic: () -> Unit = {
+        hasLocalEdits = true
+        freeLine = ""
+        requestSave(InterestQuestion.Topics)
+    }
+
+    val keys = if (pointer) interestsKeyBindings(handleBack) else emptyList()
+    val commands = if (pointer) {
+        interestsCommandSource(
+            selected = selected,
+            freeLine = freeLine,
+            onBack = handleBack,
+            onToggleChoice = toggleChoice,
+            onAddOwnTopic = { addOwnTopic(it) },
+            onRemoveOwnTopic = removeOwnTopic,
+            themeMode = themeMode,
+            onSelectTheme = onSelectTheme,
         )
-        Text(
-            text = EditionCopy.WHAT_SHOULD_THE_PAGE_NOTICE,
-            style = typography.body.copy(color = NewsprintColors.ink),
-        )
-        dayLines.forEachIndexed { index, line ->
-            TopicLine(
-                value = line,
-                onValueChange = { updated ->
-                    dayLines = dayLines.toMutableList().also { it[index] = updated }
+    } else {
+        CommandSource.None
+    }
+
+    AdaptiveAppShell(
+        modifier = modifier,
+        commands = commands,
+        keys = keys,
+        bar = {
+            AppBar(
+                start = BarStart.Back(
+                    title = INTERESTS_TITLE,
+                    contentDescription = BACK_LABEL,
+                    onBack = handleBack,
+                    shortcut = EscapeShortcut.takeIf { pointer },
+                ),
+                center = if (pointer && commands !== CommandSource.None) {
+                    { CommandField(source = commands, keys = keys) }
+                } else {
+                    null
                 },
-                controlHeight = controlHeight,
             )
-        }
-        OutlinedButton(
-            onClick = { dayLines = dayLines + "" },
+        },
+        footer = {
+            FooterBar(
+                note = TOPICS_APPLY_NOTE,
+                secondary = {
+                    SecondaryButton(
+                        text = BACK_LABEL,
+                        onClick = handleBack,
+                        shortcut = EscapeShortcut.takeIf { pointer },
+                    )
+                },
+                primary = {
+                    if (onSaveDraft == null) {
+                        PrimaryButton(
+                            text = SAVE_TOPICS,
+                            onClick = { onSave(currentTopics()) },
+                            fillWidth = widthClass == WidthClass.Compact,
+                        )
+                    }
+                },
+            )
+        },
+    ) {
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = controlHeight),
-            border = BorderStroke(1.dp, NewsprintColors.ink),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = NewsprintColors.paper,
-                contentColor = NewsprintColors.ink,
-            ),
-            shape = RoundedCornerShape(4.dp),
+                .padding(top = Space.s6),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Text(
-                text = ADD_ANOTHER,
-                style = typography.body.copy(color = NewsprintColors.ink),
-            )
-        }
-        Button(
-            onClick = {
-                onSave(
-                    topicsFromInterests(
-                        selectedChoices = selected,
-                        freeLine = freeLine,
-                        dayLines = dayLines,
-                    ),
+            Column(
+                modifier = Modifier
+                    .widthIn(max = InterestsFormMaxWidth)
+                    .fillMaxWidth(),
+            ) {
+                GroupHeader(
+                    text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
+                    first = true,
+                    trailing = {
+                        SavedIndicator(
+                            visible = draftController.showSavedQ1,
+                            eventKey = draftController.savedCountQ1,
+                        )
+                    },
                 )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = controlHeight),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = NewsprintColors.ink,
-                contentColor = NewsprintColors.paper,
-            ),
-            shape = RoundedCornerShape(4.dp),
-        ) {
-            Text(
-                text = SAVE_TOPICS,
-                style = typography.body.copy(color = NewsprintColors.paper),
-            )
-        }
-        OutlinedButton(
-            onClick = onBack,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = controlHeight),
-            border = BorderStroke(1.dp, NewsprintColors.ink),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = NewsprintColors.paper,
-                contentColor = NewsprintColors.ink,
-            ),
-            shape = RoundedCornerShape(4.dp),
-        ) {
-            Text(
-                text = "Back",
-                style = typography.body.copy(color = NewsprintColors.ink),
-            )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                    verticalArrangement = Arrangement.spacedBy(Space.s2),
+                ) {
+                    InterestChoices.forEach { choice ->
+                        ToggleChip(
+                            label = choice,
+                            selected = choice in selected,
+                            onToggle = { toggleChoice(choice) },
+                        )
+                    }
+                    if (freeLine.isNotBlank()) {
+                        RemovableChip(
+                            label = freeLine,
+                            onRemove = removeOwnTopic,
+                            removeContentDescription = removableTopicDescription(freeLine),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(Space.s4))
+                AddField(
+                    label = ADD_OWN_TOPIC_LABEL,
+                    addContentDescription = ADD_OWN_TOPIC_LABEL,
+                    onAdd = addOwnTopic,
+                    modifier = Modifier.reportsTextFocusWithin(),
+                )
+                draftController.errorQ1?.let { message ->
+                    Spacer(Modifier.height(Space.s2))
+                    InterestsSaveError(message)
+                }
+
+                GroupHeader(
+                    text = EditionCopy.WHAT_SHOULD_THE_PAGE_NOTICE,
+                    first = false,
+                    trailing = {
+                        SavedIndicator(
+                            visible = draftController.showSavedQ2,
+                            eventKey = draftController.savedCountQ2,
+                        )
+                    },
+                )
+                Text(
+                    text = DAY_LINES_HELP,
+                    style = MatutineTheme.type.ui,
+                    color = colors.ink2,
+                    modifier = Modifier.readingMeasure(MatutineTheme.type.ui),
+                )
+                Spacer(Modifier.height(Space.s4))
+
+                dayLineEntries.forEachIndexed { index, entry ->
+                    if (index > 0) Spacer(Modifier.height(Space.s3))
+                    key(entry.id) {
+                        val requester = remember(entry.id) {
+                            dayLineFocusRequesters.getOrPut(entry.id) { FocusRequester() }
+                        }
+                        DisposableEffect(entry.id) {
+                            onDispose {
+                                dayLineFocusRequesters.remove(entry.id)
+                            }
+                        }
+                        DayLineRow(
+                            value = entry.text,
+                            label = dayLineSemanticLabel(index),
+                            focusRequester = requester,
+                            onValueChange = { updated ->
+                                hasLocalEdits = true
+                                dayLineEntries = dayLineEntries.map {
+                                    if (it.id == entry.id) it.copy(text = updated) else it
+                                }
+                                if (currentOnSaveDraft != null) {
+                                    draftController.markDayLinePending()
+                                }
+                                dayLineTypingRevision += 1
+                            },
+                            onCommit = {
+                                if (currentOnSaveDraft != null) requestSave(InterestQuestion.DayLines)
+                            },
+                            onRemove = {
+                                hasLocalEdits = true
+                                val hadText = entry.text.isNotBlank()
+                                dayLineEntries = if (dayLineEntries.size <= 1) {
+                                    listOf(entry.copy(text = ""))
+                                } else {
+                                    dayLineEntries.filterNot { it.id == entry.id }
+                                }
+                                if (currentOnSaveDraft != null && (hadText || draftController.errorQ2 != null)) {
+                                    draftController.markDayLinePending()
+                                    requestSave(InterestQuestion.DayLines)
+                                }
+                            },
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(Space.s4))
+                SecondaryButton(
+                    text = ADD_ANOTHER,
+                    onClick = {
+                        hasLocalEdits = true
+                        val newId = nextDayLineId++
+                        dayLineEntries = dayLineEntries + DayLineEntry(id = newId, text = "")
+                        pendingFocusDayLineId = newId
+                    },
+                    icon = MatutineIcons.Plus,
+                )
+                draftController.errorQ2?.let { message ->
+                    Spacer(Modifier.height(Space.s2))
+                    InterestsSaveError(message)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun TopicLine(
+private fun DayLineRow(
     value: String,
+    label: String,
+    focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,
-    controlHeight: Dp,
+    onCommit: () -> Unit,
+    onRemove: () -> Unit,
 ) {
-    val typography = LocalMatutineEditionTypography.current
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = controlHeight),
-        singleLine = true,
-        textStyle = typography.body,
-        shape = RoundedCornerShape(4.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NewsprintColors.ink,
-            unfocusedBorderColor = NewsprintColors.ink,
-            focusedContainerColor = NewsprintColors.field,
-            unfocusedContainerColor = NewsprintColors.field,
-            cursorColor = NewsprintColors.ink,
-            focusedTextColor = NewsprintColors.ink,
-            unfocusedTextColor = NewsprintColors.ink,
-        ),
-    )
+    var hadFocus by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppTextField(
+            value = value,
+            onValueChange = onValueChange,
+            label = label,
+            showLabel = false,
+            onDone = onCommit,
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .reportsTextFocusWithin()
+                .onFocusChanged {
+                    if (hadFocus && !it.hasFocus) onCommit()
+                    hadFocus = it.hasFocus
+                },
+        )
+        AppIconButton(
+            icon = MatutineIcons.Close,
+            contentDescription = REMOVE_LINE_DESCRIPTION,
+            onClick = onRemove,
+        )
+    }
+}
+
+@Composable
+private fun InterestsSaveError(message: String) {
+    val colors = MatutineTheme.colors
+    Row(
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+        },
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = MatutineIcons.Alert,
+            contentDescription = null,
+            modifier = Modifier.size(EmptyStateInlineIconSize),
+            tint = colors.sig,
+        )
+        Text(
+            text = message,
+            style = MatutineTheme.type.ui,
+            color = colors.sig,
+        )
+    }
+}
+
+/**
+ * Reports text focus to [LocalTextFocus] whenever any descendant text field holds focus, so
+ * plain keys (`/`, `?`, etc.) reach [AddField] and day-line [AppTextField]s instead of the
+ * command field.
+ */
+@Composable
+private fun Modifier.reportsTextFocusWithin(): Modifier {
+    val tracker = LocalTextFocus.current
+    val state = remember { InterestsTextFocusWithin() }
+    DisposableEffect(tracker) {
+        onDispose {
+            if (state.reported) tracker?.leave()
+            state.reported = false
+        }
+    }
+    return this.onFocusChanged {
+        if (it.hasFocus != state.reported) {
+            state.reported = it.hasFocus
+            if (it.hasFocus) tracker?.enter() else tracker?.leave()
+        }
+    }
+}
+
+private class InterestsTextFocusWithin {
+    var reported: Boolean = false
 }

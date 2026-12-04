@@ -220,6 +220,11 @@ fun ServerPaperApp(
                             }
                         },
                         onBack = { screen = WebPaperScreen.Admin },
+                        onSaveDraft = { topics ->
+                            val ok = admin.saveTopics(topics)
+                            if (ok) adminTopics = topics
+                            ok
+                        },
                     )
                 }
             }
