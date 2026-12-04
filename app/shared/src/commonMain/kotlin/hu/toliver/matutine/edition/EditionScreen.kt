@@ -1,9 +1,13 @@
 package hu.toliver.matutine.edition
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -37,11 +42,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -49,8 +58,16 @@ import hu.toliver.matutine.browser.openUrl
 import hu.toliver.matutine.theme.EditionThemeColors
 import hu.toliver.matutine.theme.LocalMatutineEditionTypography
 import hu.toliver.matutine.theme.MatutineEditionTypography
+import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
+import hu.toliver.matutine.ui.components.Notice
+import hu.toliver.matutine.ui.components.NoticeUnderlineOffset
+import hu.toliver.matutine.ui.components.NoticeUnderlineThickness
 import hu.toliver.matutine.ui.components.QuietButton
 import hu.toliver.matutine.ui.components.SecondaryButton
+import hu.toliver.matutine.ui.components.paper.EditionChoice
+import hu.toliver.matutine.ui.components.paper.EditionSwitcher
+import hu.toliver.matutine.ui.components.paper.Masthead
+import hu.toliver.matutine.ui.components.paper.StatusLine
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
@@ -65,9 +82,16 @@ import hu.toliver.matutine.ui.components.shell.rememberDocked
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
+import hu.toliver.matutine.ui.theme.MatutineMotion
+import hu.toliver.matutine.ui.theme.MatutineShapes
+import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.Space
 import hu.toliver.matutine.ui.theme.WidthClass
+import hu.toliver.matutine.ui.theme.controlHeight
+import hu.toliver.matutine.ui.theme.focusRing
+import hu.toliver.matutine.ui.theme.minTouchTarget
 import hu.toliver.matutine.ui.theme.rememberIsWide
+import hu.toliver.matutine.ui.theme.tween
 
 /** The name the bar shows before the page has an edition of its own to name. */
 private const val DEFAULT_MASTHEAD_NAME = "Matutine"
@@ -132,13 +156,14 @@ fun EditionScreen(
             is EditionUiState.MissingMorning -> EmptyFrontPage(
                 generating = state.generating,
                 notice = state.notice,
-                typography = typography,
+                actions = actions,
             )
             is EditionUiState.OtherError -> OtherError(state.message, typography)
             is EditionUiState.Ready -> EditionContent(
                 edition = state.edition,
                 generating = state.generating,
                 notice = state.notice,
+                actions = actions,
                 taskSaved = state.taskSaved,
                 showNoTopicLine = showNoTopicLine,
                 onOpenInterests = onOpenInterests,
@@ -207,6 +232,7 @@ private const val ADMIN_LABEL = "Admin"
 private const val NEW_EDITION_NOW_LABEL = "New edition now"
 private const val TYPEWRITER_LABEL = "Typewriter"
 private const val INTERESTS_LABEL = "Interests"
+private const val MORNING_EDITION_LABEL = "Today's morning edition"
 
 /**
  * The pinned bar of the front page. The edition name docks into it after 70dp of scroll, when the
@@ -309,7 +335,7 @@ private fun OtherError(message: String, typography: MatutineEditionTypography) {
 private fun EmptyFrontPage(
     generating: Boolean,
     notice: String?,
-    typography: MatutineEditionTypography,
+    actions: EditionBarActions,
 ) {
     Column(
         modifier = Modifier
@@ -317,19 +343,100 @@ private fun EmptyFrontPage(
             .padding(top = Space.s4),
         verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
-        Masthead(name = DEFAULT_MASTHEAD_NAME, dateLine = "", typography = typography, lightEdit = null)
-        if (generating) {
-            Text(
-                text = EditionCopy.SETTING_TODAYS_EDITION,
-                style = typography.body,
-            )
-        }
+        Masthead(name = DEFAULT_MASTHEAD_NAME, date = "", isSample = false)
+        StatusLine(generating = generating)
         if (!notice.isNullOrBlank()) {
-            Text(
-                text = notice,
-                style = typography.body.copy(color = EditionThemeColors.current.error),
-            )
+            EditionNotice(notice, actions)
         }
+    }
+}
+
+/** A notice with the way to fix it: Settings, or Admin on the web, when the target exists. */
+@Composable
+private fun EditionNotice(message: String, actions: EditionBarActions) {
+    val settings = actions.onSettings
+    val admin = actions.onAdmin
+    when {
+        settings != null -> Notice(message, actionLabel = SETTINGS_LABEL, onAction = settings)
+        admin != null -> Notice(message, actionLabel = ADMIN_LABEL, onAction = admin)
+        else -> Notice(message)
+    }
+}
+
+/** Source notes: one `sig` line each, with the alert icon. */
+@Composable
+private fun SourceNote(note: String) {
+    val colors = MatutineTheme.colors
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            imageVector = MatutineIcons.Alert,
+            contentDescription = null,
+            modifier = Modifier.padding(top = Space.s1).size(EmptyStateInlineIconSize),
+            tint = colors.sig,
+        )
+        Text(text = note, style = MatutineTheme.type.ui, color = colors.sig)
+    }
+}
+
+/**
+ * "What do you want to read about?": a quiet button whose label is underlined, because it reads
+ * as a link. The underline is drawn from the live colour (TextDecoration keeps the first
+ * layout's colour on Desktop).
+ */
+@Composable
+private fun NoTopicLine(onClick: () -> Unit) {
+    val inputKind = LocalInputKind.current
+    val colors = MatutineTheme.colors
+    val shape = MatutineShapes.full
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pointer = inputKind == InputKind.Pointer
+    val none = colors.surf.copy(alpha = 0f)
+    val target = when {
+        pressed && pointer -> colors.press
+        hovered && pointer -> colors.surf
+        else -> none
+    }
+    val fill = animateColorAsState(target, animationSpec = tween(MatutineMotion.fast), label = "noTopicFill")
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val label = colors.ink
+    Box(
+        modifier = Modifier
+            .heightIn(min = controlHeight(inputKind))
+            .focusRing(shape)
+            .clip(shape)
+            .drawBehind { drawRect(fill.value) }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (inputKind == InputKind.Touch) LocalIndication.current else null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .minTouchTarget()
+            .padding(horizontal = Space.s3),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
+            style = MatutineTheme.type.control,
+            color = label,
+            onTextLayout = { layout = it },
+            modifier = Modifier.drawBehind {
+                val result = layout ?: return@drawBehind
+                val y = result.getLineBaseline(0) + NoticeUnderlineOffset.toPx()
+                drawLine(
+                    color = label,
+                    start = Offset(result.getLineLeft(0), y),
+                    end = Offset(result.getLineRight(0), y),
+                    strokeWidth = NoticeUnderlineThickness.toPx(),
+                )
+            },
+        )
     }
 }
 
@@ -338,6 +445,7 @@ private fun ShellScope.EditionContent(
     edition: Edition,
     generating: Boolean,
     notice: String?,
+    actions: EditionBarActions,
     taskSaved: Boolean,
     showNoTopicLine: Boolean,
     onOpenInterests: () -> Unit,
@@ -360,66 +468,53 @@ private fun ShellScope.EditionContent(
             .padding(top = Space.s4),
         verticalArrangement = Arrangement.spacedBy(Space.s4),
     ) {
-        if (edition.role == EditionRole.extra) {
-            TextButton(
-                onClick = onOpenMorning,
-                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-            ) {
-                Text(
-                    text = "Today's morning edition",
-                    style = typography.body.copy(color = EditionThemeColors.current.ink),
-                )
-            }
-        }
-        sameDayExtras.forEach { extra ->
-            TextButton(
-                onClick = { onOpenExtra(extra.id) },
-                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-            ) {
-                Text(
-                    text = sameDayExtraLabel(extra),
-                    style = typography.body.copy(color = EditionThemeColors.current.ink),
-                )
-            }
-        }
-        Masthead(edition.mastheadName, edition.dateLine, typography, lightEdit)
+        Masthead(
+            name = edition.mastheadName,
+            date = edition.dateLine,
+            isSample = edition.isSample,
+            nameSlot = lightEdit?.let { hooks ->
+                { text, style ->
+                    LightEditLine(
+                        text = text,
+                        style = style,
+                        resetKey = hooks.resetKey,
+                        onCommit = { hooks.onCommit(LightEditField.Masthead, it) },
+                    )
+                }
+            },
+            dateSlot = lightEdit?.let { hooks ->
+                { text, style ->
+                    LightEditLine(
+                        text = text,
+                        style = style,
+                        resetKey = hooks.resetKey,
+                        onCommit = { hooks.onCommit(LightEditField.DateLine, it) },
+                    )
+                }
+            },
+        )
+        StatusLine(generating = generating)
         if (lightEdit != null) {
             LightEditStatusRow(lightEdit, typography)
         }
-        if (generating) {
-            Text(
-                text = EditionCopy.SETTING_TODAYS_EDITION,
-                style = typography.body,
-            )
-        }
         if (!notice.isNullOrBlank()) {
-            Text(
-                text = notice,
-                style = typography.body.copy(color = EditionThemeColors.current.error),
-            )
+            EditionNotice(notice, actions)
         }
-        edition.sourceNotes.forEach { note ->
-            Text(
-                text = note,
-                style = typography.body.copy(color = EditionThemeColors.current.error),
-            )
-        }
-        if (edition.isSample) {
-            Text(
-                text = EditionTranscript.SAMPLE,
-                style = typography.kicker.copy(color = EditionThemeColors.current.accent),
-            )
-        } else if (showNoTopicLine && !readOnly) {
-            TextButton(
-                onClick = onOpenInterests,
-                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                colors = ButtonDefaults.textButtonColors(contentColor = EditionThemeColors.current.ink),
-            ) {
-                Text(
-                    text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
-                    style = typography.body.copy(color = EditionThemeColors.current.ink),
-                )
+        edition.sourceNotes.forEach { note -> SourceNote(note) }
+        if (sameDayExtras.isNotEmpty() || edition.role == EditionRole.extra) {
+            val choices = remember(sameDayExtras) {
+                listOf(EditionChoice(null, MORNING_EDITION_LABEL)) +
+                    sameDayExtras.map { EditionChoice(it.id, sameDayExtraLabel(it)) }
             }
+            EditionSwitcher(
+                choices = choices,
+                currentId = edition.id.takeIf { edition.role == EditionRole.extra },
+                onOpenMorning = onOpenMorning,
+                onOpenExtra = onOpenExtra,
+            )
+        }
+        if (!edition.isSample && showNoTopicLine && !readOnly) {
+            NoTopicLine(onClick = onOpenInterests)
         }
         if (wide) {
             WideEditionBody(
@@ -524,64 +619,6 @@ private fun LightEditStatusRow(lightEdit: LightEditHooks, typography: MatutineEd
         }
     } else if (lightEdit.saved) {
         Text(text = EditionTranscript.SAVED, style = typography.meta)
-    }
-}
-
-@Composable
-private fun Masthead(
-    name: String,
-    dateLine: String,
-    typography: MatutineEditionTypography,
-    lightEdit: LightEditHooks?,
-) {
-    val density = LocalDensity.current
-    val accent = EditionThemeColors.current.accent
-    val resetKey = lightEdit?.resetKey ?: 0
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val mastheadModifier = Modifier.drawBehind {
-            val accentThickness = with(density) { 2.dp.toPx() }
-            val y = size.height
-            drawLine(
-                color = accent,
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
-                strokeWidth = accentThickness,
-            )
-        }
-        if (lightEdit != null) {
-            LightEditLine(
-                text = name,
-                style = typography.masthead,
-                resetKey = resetKey,
-                modifier = mastheadModifier,
-                onCommit = { lightEdit.onCommit(LightEditField.Masthead, it) },
-            )
-        } else {
-            Text(
-                text = name,
-                style = typography.masthead,
-                modifier = mastheadModifier,
-            )
-        }
-        if (dateLine.isNotBlank() || lightEdit != null) {
-            if (lightEdit != null) {
-                LightEditLine(
-                    text = dateLine,
-                    style = typography.meta,
-                    resetKey = resetKey,
-                    onCommit = { lightEdit.onCommit(LightEditField.DateLine, it) },
-                )
-            } else {
-                Text(
-                    text = dateLine,
-                    style = typography.meta,
-                )
-            }
-        }
-        HorizontalDivider(
-            thickness = 1.dp,
-            color = EditionThemeColors.current.ink,
-        )
     }
 }
 
