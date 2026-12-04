@@ -24,9 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -59,7 +57,6 @@ import hu.toliver.matutine.theme.EditionThemeColors
 import hu.toliver.matutine.theme.LocalMatutineEditionTypography
 import hu.toliver.matutine.theme.MatutineEditionTypography
 import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
-import hu.toliver.matutine.ui.components.Notice
 import hu.toliver.matutine.ui.components.NoticeUnderlineOffset
 import hu.toliver.matutine.ui.components.NoticeUnderlineThickness
 import hu.toliver.matutine.ui.components.QuietButton
@@ -94,7 +91,7 @@ import hu.toliver.matutine.ui.theme.rememberIsWide
 import hu.toliver.matutine.ui.theme.tween
 
 /** The name the bar shows before the page has an edition of its own to name. */
-private const val DEFAULT_MASTHEAD_NAME = "Matutine"
+internal const val DEFAULT_MASTHEAD_NAME = "Matutine"
 
 @Composable
 fun EditionScreen(
@@ -152,13 +149,14 @@ fun EditionScreen(
     ) {
         when (state) {
             EditionUiState.Loading -> LoadingEdition()
-            is EditionUiState.SampleLoadFailed -> SampleLoadError(onRetrySample, typography)
-            is EditionUiState.MissingMorning -> EmptyFrontPage(
+            is EditionUiState.SampleLoadFailed -> SampleLoadError(state.message, onRetrySample)
+            is EditionUiState.MissingMorning -> MissingMorning(
                 generating = state.generating,
                 notice = state.notice,
-                actions = actions,
+                onSettings = actions.onSettings,
+                onAdmin = actions.onAdmin,
             )
-            is EditionUiState.OtherError -> OtherError(state.message, typography)
+            is EditionUiState.OtherError -> OtherError(state.message)
             is EditionUiState.Ready -> EditionContent(
                 edition = state.edition,
                 generating = state.generating,
@@ -227,8 +225,8 @@ private data class EditionBarActions(
     }
 }
 
-private const val SETTINGS_LABEL = "Settings"
-private const val ADMIN_LABEL = "Admin"
+internal const val SETTINGS_LABEL = "Settings"
+internal const val ADMIN_LABEL = "Admin"
 private const val NEW_EDITION_NOW_LABEL = "New edition now"
 private const val TYPEWRITER_LABEL = "Typewriter"
 private const val INTERESTS_LABEL = "Interests"
@@ -278,89 +276,6 @@ private fun ShellScope.EditionBar(
 private fun RowScope.ChromeLink(actions: EditionBarActions) {
     actions.onSettings?.let { QuietButton(SETTINGS_LABEL, it, icon = MatutineIcons.Sliders) }
     actions.onAdmin?.let { QuietButton(ADMIN_LABEL, it, icon = MatutineIcons.Sliders) }
-}
-
-@Composable
-private fun LoadingEdition() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = Space.s16),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CircularProgressIndicator(color = EditionThemeColors.current.ink)
-    }
-}
-
-@Composable
-private fun SampleLoadError(
-    onRetry: () -> Unit,
-    typography: MatutineEditionTypography,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = Space.s6),
-    ) {
-        Text(
-            text = "The sample edition didn't load.",
-            style = typography.body.copy(color = EditionThemeColors.current.ink),
-        )
-        Spacer(Modifier.height(Space.s4))
-        Button(
-            onClick = onRetry,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = EditionThemeColors.current.ink,
-                contentColor = EditionThemeColors.current.paper,
-            ),
-            shape = RoundedCornerShape(4.dp),
-        ) {
-            Text(text = "Try again", style = typography.body.copy(color = EditionThemeColors.current.paper))
-        }
-    }
-}
-
-@Composable
-private fun OtherError(message: String, typography: MatutineEditionTypography) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = Space.s6),
-    ) {
-        Text(text = message, style = typography.body)
-    }
-}
-
-@Composable
-private fun EmptyFrontPage(
-    generating: Boolean,
-    notice: String?,
-    actions: EditionBarActions,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = Space.s4),
-        verticalArrangement = Arrangement.spacedBy(Space.s4),
-    ) {
-        Masthead(name = DEFAULT_MASTHEAD_NAME, date = "", isSample = false)
-        StatusLine(generating = generating)
-        if (!notice.isNullOrBlank()) {
-            EditionNotice(notice, actions)
-        }
-    }
-}
-
-/** A notice with the way to fix it: Settings, or Admin on the web, when the target exists. */
-@Composable
-private fun EditionNotice(message: String, actions: EditionBarActions) {
-    val settings = actions.onSettings
-    val admin = actions.onAdmin
-    when {
-        settings != null -> Notice(message, actionLabel = SETTINGS_LABEL, onAction = settings)
-        admin != null -> Notice(message, actionLabel = ADMIN_LABEL, onAction = admin)
-        else -> Notice(message)
-    }
 }
 
 /** Source notes: one `sig` line each, with the alert icon. */
@@ -498,7 +413,7 @@ private fun ShellScope.EditionContent(
             LightEditStatusRow(lightEdit, typography)
         }
         if (!notice.isNullOrBlank()) {
-            EditionNotice(notice, actions)
+            EditionNotice(notice, actions.onSettings, actions.onAdmin)
         }
         edition.sourceNotes.forEach { note -> SourceNote(note) }
         if (sameDayExtras.isNotEmpty() || edition.role == EditionRole.extra) {
