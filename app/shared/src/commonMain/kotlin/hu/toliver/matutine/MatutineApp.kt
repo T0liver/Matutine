@@ -152,7 +152,10 @@ fun MatutineApp(
     val settingsVisibility = phoneSettingsVisibility(serverLink != null)
     val goBack: () -> Unit = { screen.backTarget()?.let { screen = it } }
     PlatformBackHandler(enabled = screen.backTarget() != null, onBack = goBack)
-    MatutineTheme(ThemeMode.fromId(viewModel.editionTheme)) {
+    // Settings and Interests still paint the fixed Newsprint paper, light in either theme, so they
+    // take the Light theme (and dark system-bar icons) until they are restyled.
+    val legacyPaper = screen is MatutineScreen.Settings || screen is MatutineScreen.Interests
+    MatutineTheme(if (legacyPaper) ThemeMode.Light else ThemeMode.fromId(viewModel.editionTheme)) {
         Box(modifier = Modifier.fillMaxSize()) {
             when (val current = screen) {
                 MatutineScreen.Settings -> SettingsScreen(
