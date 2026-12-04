@@ -68,6 +68,20 @@ class ComponentGalleryTest {
     }
 
     @Test
+    fun theGalleryShowsTheShellAtEveryWidthAsTheFrontPageAndAsSettings() {
+        val specimens = galleryShellSpecimens()
+        assertEquals(6, specimens.size)
+        assertEquals(specimens.size, specimens.toSet().size)
+        for (widthClass in WidthClass.entries) {
+            assertEquals(
+                setOf(false, true),
+                specimens.filter { it.widthClass == widthClass }.map { it.settings }.toSet(),
+                "bars shown at $widthClass",
+            )
+        }
+    }
+
+    @Test
     fun theIconSetTheGalleryDrawsHasTwentyThreeIcons() {
         assertEquals(23, MatutineIcons.all.size)
     }

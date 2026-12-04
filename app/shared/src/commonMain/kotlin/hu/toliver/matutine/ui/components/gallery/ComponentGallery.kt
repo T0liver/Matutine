@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.components.AddField
@@ -67,6 +70,12 @@ import hu.toliver.matutine.ui.components.SummaryChip
 import hu.toliver.matutine.ui.components.Tone
 import hu.toliver.matutine.ui.components.ToggleChip
 import hu.toliver.matutine.ui.components.UndoNotice
+import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
+import hu.toliver.matutine.ui.components.shell.AppBar
+import hu.toliver.matutine.ui.components.shell.BarStart
+import hu.toliver.matutine.ui.components.shell.FooterBar
+import hu.toliver.matutine.ui.components.shell.rememberDocked
+import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
@@ -325,6 +334,7 @@ private fun GalleryContent() {
     SelectionSection()
     StructureSection()
     FeedbackSection()
+    ShellSection()
 }
 
 // region Layout helpers
@@ -788,6 +798,201 @@ private fun FeedbackSection() {
                 SkeletonBlock(width = SkeletonLongWidth, height = SkeletonLineHeight)
             }
         }
+    }
+}
+
+// endregion
+
+// region Shell
+
+/** One shell in the gallery: a width class, and whether it is the front page or a screen with a Back bar and a footer. */
+internal data class GalleryShellSpecimen(val widthClass: WidthClass, val settings: Boolean)
+
+/** The shell at every width class, once as the front page (the Mark bar) and once as Settings (the Back bar and a footer). */
+internal fun galleryShellSpecimens(): List<GalleryShellSpecimen> =
+    WidthClass.entries.flatMap {
+        listOf(GalleryShellSpecimen(it, settings = false), GalleryShellSpecimen(it, settings = true))
+    }
+
+/** Tall enough to scroll the docking name into the bar and to see the footer pinned. */
+private val ShellSpecimenHeight: Dp = 440.dp
+
+/** The rail of the Expanded front page. */
+private val ShellRailWidth: Dp = 300.dp
+
+private val ShellCommandStandInHeight: Dp = 44.dp
+
+private const val ShellFillerStories: Int = 8
+
+private const val ShellFillerRows: Int = 3
+
+@Composable
+private fun ShellSection() {
+    SectionHeader("Shell")
+    Text(
+        "Each shell is as wide as its class: 390dp, 720dp and 1200dp. Scroll inside one to dock the name " +
+            "and to see the rail stay in view. Scroll sideways here to see the wider ones.",
+        style = MatutineTheme.type.ui,
+        color = MatutineTheme.colors.ink2,
+    )
+    Spacer(Modifier.height(Space.s4))
+    Column(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(Space.s6),
+    ) {
+        for (specimen in galleryShellSpecimens()) {
+            val frame = galleryFrameWidth(specimen.widthClass).value.toInt()
+            val screen = if (specimen.settings) "Settings: Back bar and footer" else "Front page: Mark bar"
+            Specimen("$screen, ${specimen.widthClass.name} (${frame}dp)") {
+                ShellPreview(specimen)
+            }
+        }
+    }
+}
+
+/** Provides what a window of the specimen's class would, then draws one shell in a frame as wide as that class. */
+@Composable
+private fun ShellPreview(specimen: GalleryShellSpecimen) {
+    val widthClass = specimen.widthClass
+    val type = rememberMatutineType(widthClass)
+    CompositionLocalProvider(
+        LocalWidthClass provides widthClass,
+        LocalInputKind provides galleryInputKindFor(widthClass),
+        LocalMatutineType provides type,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(galleryFrameWidth(widthClass))
+                .height(ShellSpecimenHeight)
+                .border(PreviewEdgeWidth, MatutineTheme.colors.rule),
+        ) {
+            if (specimen.settings) SettingsShell() else FrontPageShell()
+        }
+    }
+}
+
+@Composable
+private fun FrontPageShell() {
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    AdaptiveAppShell(
+        bar = {
+            AppBar(
+                start = BarStart.Mark("Matutine", docked = rememberDocked()),
+                center = { CommandFieldStandIn() },
+                actions = {
+                    if (widthClass == WidthClass.Expanded) {
+                        QuietButton("Typewriter", onClick = {}, icon = MatutineIcons.Keyboard)
+                        QuietButton("New edition now", onClick = {}, icon = MatutineIcons.Refresh)
+                        QuietButton("Settings", onClick = {}, icon = MatutineIcons.Sliders)
+                    } else {
+                        QuietButton("Settings", onClick = {}, icon = MatutineIcons.Sliders)
+                        AppIconButton(MatutineIcons.More, "More actions", onClick = {})
+                    }
+                },
+            )
+        },
+    ) {
+        Text(
+            "Matutine",
+            style = type.masthead,
+            color = colors.ink,
+            modifier = Modifier.padding(top = Space.s8, bottom = Space.s3),
+        )
+        Hairline()
+        Spacer(Modifier.height(Space.s5))
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s16)) {
+            Column(modifier = Modifier.weight(1f)) {
+                repeat(ShellFillerStories) { index -> ShellStory(index + 1) }
+            }
+            if (widthClass == WidthClass.Expanded) {
+                Column(modifier = Modifier.width(ShellRailWidth).stickyInScroll(scrollState, Space.s4)) {
+                    SectionHeader("Calendar")
+                    Text("07:45  Stand-up", style = type.time, color = colors.ink)
+                    Text("11:00  Dentist", style = type.time, color = colors.ink)
+                    SectionHeader("Tasks")
+                    Text("Water the plants", style = type.reading, color = colors.ink)
+                    Text("Send the invoice", style = type.reading, color = colors.ink)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShellStory(number: Int) {
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.s5),
+        verticalArrangement = Arrangement.spacedBy(Space.s1),
+    ) {
+        Text("Story headline $number", style = type.secondary, color = colors.ink)
+        Text("Dev Wire", style = type.meta, color = colors.ink2)
+        Text("A line under the headline that says what happened.", style = type.reading, color = colors.ink)
+    }
+    Hairline()
+}
+
+@Composable
+private fun SettingsShell() {
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    AdaptiveAppShell(
+        bar = {
+            AppBar(
+                start = BarStart.Back(
+                    title = "Settings",
+                    contentDescription = "Return to the edition",
+                    onBack = {},
+                    shortcut = KeyShortcut(Key.Escape, label = "Esc"),
+                ),
+                center = { CommandFieldStandIn() },
+            )
+        },
+        footer = {
+            FooterBar(
+                primary = { PrimaryButton("Generate today's edition", onClick = {}, icon = MatutineIcons.Refresh) },
+                secondary = { SecondaryButton("Interests", onClick = {}) },
+                note = "Saved. Last generated 06:40",
+            )
+        },
+    ) {
+        for ((index, group) in listOf("Feeds", "Calendars", "Account", "Theme", "Keys").withIndex()) {
+            GroupHeader(group, first = index == 0)
+            repeat(ShellFillerRows) { row ->
+                Text(
+                    "Row ${row + 1} of $group",
+                    style = type.reading,
+                    color = colors.ink,
+                    modifier = Modifier.padding(vertical = Space.s2),
+                )
+            }
+        }
+    }
+}
+
+/** Stands in for the command field of Story 2.3, so the centre zone of the Expanded bar can be judged. */
+@Composable
+private fun CommandFieldStandIn() {
+    val colors = MatutineTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(ShellCommandStandInHeight)
+            .background(colors.surf, MatutineShapes.full)
+            .padding(horizontal = Space.s4),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Type a command",
+            style = MatutineTheme.type.input,
+            color = colors.ink2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        KeyHint(listOf("/"), alwaysVisible = true)
     }
 }
 
