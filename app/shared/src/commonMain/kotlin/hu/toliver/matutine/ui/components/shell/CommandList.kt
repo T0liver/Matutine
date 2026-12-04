@@ -107,13 +107,25 @@ internal data class KeyRow(val label: String, val shortcut: KeyShortcut)
 
 /**
  * The key table of a screen: the keys of the shell (the command field and this table), then the
- * enabled [keys] of the screen. A key that does nothing right now is left out.
+ * enabled [keys] of the screen. A key that does nothing right now is left out. Keys that share a
+ * label (J and K, "Next or previous story") are one row with their keycaps side by side.
  */
-internal fun keyTableRows(keys: List<KeyBinding>): List<KeyRow> =
-    listOf(
+internal fun keyTableRows(keys: List<KeyBinding>): List<KeyRow> {
+    val screenRows = ArrayList<KeyRow>()
+    keys.filter { it.enabled }.forEach { binding ->
+        val at = screenRows.indexOfFirst { it.label == binding.label }
+        if (at < 0) {
+            screenRows += KeyRow(binding.label, binding.shortcut)
+        } else {
+            val first = screenRows[at].shortcut
+            screenRows[at] = KeyRow(binding.label, first.copy(label = first.label + " " + binding.shortcut.label))
+        }
+    }
+    return listOf(
         KeyRow("Type a command", CommandShortcut),
         KeyRow("Show every key", KeysShortcut),
-    ) + keys.filter { it.enabled }.map { KeyRow(it.label, it.shortcut) }
+    ) + screenRows
+}
 
 /** What assistive technology reads for a row: the label, then the shortcut. */
 internal fun commandDescription(label: String, shortcut: KeyShortcut?): String =

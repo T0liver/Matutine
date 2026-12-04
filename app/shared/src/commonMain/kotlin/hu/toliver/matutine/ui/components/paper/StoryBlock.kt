@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -186,7 +187,11 @@ fun StoryBlock(
     }
 }
 
-/** The source line; with the cursor on a pointer it ends with the Enter keycap and "Open". */
+/**
+ * The source line; with the cursor on a pointer it ends with the Enter keycap and "Open". The
+ * keycap is taller than the line of text, so the hint takes no height: it is centred on the line
+ * and the stories below do not move when the hint comes and goes.
+ */
 @Composable
 private fun SourceLine(sourceName: String, style: TextStyle, showOpenHint: Boolean) {
     val hintsVisible = LocalKeyHints.current.visible
@@ -197,6 +202,10 @@ private fun SourceLine(sourceName: String, style: TextStyle, showOpenHint: Boole
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                modifier = Modifier.layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, 0) { placeable.placeRelative(0, -placeable.height / 2) }
+                },
             ) {
                 KeyHint(keys = listOf("Enter"))
                 Text(text = StoryOpenHint, style = style)

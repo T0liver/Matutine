@@ -258,6 +258,8 @@ fun MatutineApp(
                     editionLayoutId = viewModel.editionLayout,
                     sameDayExtras = ready?.sameDayExtras.orEmpty(),
                     onNewEditionNow = viewModel::newEditionNow,
+                    themeMode = ThemeMode.fromId(viewModel.editionTheme),
+                    onSelectTheme = { viewModel.saveEditionTheme(it.id) },
                     onOpenExtra = viewModel::openExtra,
                     onOpenMorning = viewModel::openMorning,
                     onOpenTypewriter = if (showsTypewriter() && ready != null) {

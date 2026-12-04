@@ -24,17 +24,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextLayoutResult
@@ -57,28 +68,36 @@ import hu.toliver.matutine.ui.components.SecondaryButton
 import hu.toliver.matutine.ui.components.paper.EditionChoice
 import hu.toliver.matutine.ui.components.paper.EditionSwitcher
 import hu.toliver.matutine.ui.components.paper.EventRow
+import hu.toliver.matutine.ui.components.paper.GlideBleed
+import hu.toliver.matutine.ui.components.paper.GlideHighlight
 import hu.toliver.matutine.ui.components.paper.Masthead
 import hu.toliver.matutine.ui.components.paper.StatusLine
 import hu.toliver.matutine.ui.components.paper.StoryBlock
+import hu.toliver.matutine.ui.components.paper.scrollToReveal
+import hu.toliver.matutine.ui.components.paper.storyBottomPadding
+import hu.toliver.matutine.ui.components.paper.storyTopPadding
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
-import hu.toliver.matutine.ui.components.shell.Command
 import hu.toliver.matutine.ui.components.shell.CommandField
 import hu.toliver.matutine.ui.components.shell.CommandSource
+import hu.toliver.matutine.ui.components.shell.KeyBinding
+import hu.toliver.matutine.ui.components.shell.LocalShellContentAnchor
+import hu.toliver.matutine.ui.components.shell.LocalTextFocus
 import hu.toliver.matutine.ui.components.shell.MenuAction
 import hu.toliver.matutine.ui.components.shell.MoreActions
 import hu.toliver.matutine.ui.components.shell.ShellScope
-import hu.toliver.matutine.ui.components.shell.commandSourceOf
 import hu.toliver.matutine.ui.components.shell.rememberDocked
 import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
+import hu.toliver.matutine.ui.theme.LocalReducedMotion
 import hu.toliver.matutine.ui.theme.MatutineMotion
 import hu.toliver.matutine.ui.theme.MatutineShapes
 import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.Space
+import hu.toliver.matutine.ui.theme.ThemeMode
 import hu.toliver.matutine.ui.theme.WidthClass
 import hu.toliver.matutine.ui.theme.controlHeight
 import hu.toliver.matutine.ui.theme.focusRing
@@ -86,6 +105,8 @@ import hu.toliver.matutine.ui.theme.minTouchTarget
 import hu.toliver.matutine.ui.theme.readingMeasure
 import hu.toliver.matutine.ui.theme.rememberIsWide
 import hu.toliver.matutine.ui.theme.tween
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /** The name the bar shows before the page has an edition of its own to name. */
 internal const val DEFAULT_MASTHEAD_NAME = "Matutine"
@@ -112,6 +133,8 @@ fun EditionScreen(
     onOpenAdmin: (() -> Unit)? = null,
     lightEdit: LightEditHooks? = null,
     menuShowsInterests: Boolean = false,
+    themeMode: ThemeMode? = null,
+    onSelectTheme: ((ThemeMode) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val typography = LocalMatutineEditionTypography.current
@@ -128,20 +151,93 @@ fun EditionScreen(
         onTypewriter = if (ready != null) onOpenTypewriter else null,
         onInterests = if (ready != null && menuShowsInterests) onOpenInterests else null,
     )
-    val commands = remember(actions) { actions.commandSource() }
     val hasMasthead = state is EditionUiState.Ready || state is EditionUiState.MissingMorning
     val barName = ready?.edition?.mastheadName?.takeIf { it.isNotBlank() } ?: DEFAULT_MASTHEAD_NAME
+
+    // The keys, the commands and the story cursor exist on pointer input only: on touch the key
+    // layer does not run and the command field is not drawn.
+    val pointer = LocalInputKind.current == InputKind.Pointer
+    val stories = ready?.edition?.stories.orEmpty()
+    val tasks = ready?.edition?.tasks.orEmpty()
+    // A new cursor for new stories: it starts on no story, with no stale positions.
+    val cursor = remember(stories) { StoryCursor() }
+    val cursorEnabled = pointer && ready != null && lightEdit == null && stories.isNotEmpty()
+    val addTaskFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    val canAddTask = ready != null && !tasksReadOnly
+    // One frame late: the typed character of the key that asked for focus has gone by then, so
+    // "a" is not typed into the field it just focused.
+    val focusAddTask: () -> Unit = {
+        scope.launch {
+            withFrameNanos { }
+            try {
+                addTaskFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+                // The field has left the screen: there is nothing to focus.
+            }
+        }
+    }
+    val openStory: (EditionStory) -> Unit = { story -> openUrl(story.sourceUrl) }
+    val cursorStory = cursor.index?.let { stories.getOrNull(it) }
+
+    val keys = if (pointer) {
+        editionKeyBindings(
+            EditionKeyActions(
+                cursorKeys = cursorEnabled,
+                hasCursor = cursor.index != null,
+                moveCursor = { delta -> cursor.index = nextStoryCursor(cursor.index, stories.size, delta) },
+                clearCursor = { cursor.index = null },
+                openCursorStory = cursorStory
+                    ?.takeIf { cursorEnabled && it.sourceUrl.isNotBlank() }
+                    ?.let { story -> { openStory(story) } },
+                focusAddTask = focusAddTask.takeIf { canAddTask },
+                openSettings = actions.onSettings ?: actions.onAdmin,
+                settingsLabel = if (actions.onSettings != null) SETTINGS_LABEL else ADMIN_LABEL,
+                openTypewriter = actions.onTypewriter,
+            ),
+        )
+    } else {
+        emptyList()
+    }
+    val commands = if (pointer) {
+        editionCommandSource(
+            EditionCommandSpec(
+                onNewEditionNow = actions.onNewEditionNow,
+                focusAddTask = focusAddTask.takeIf { canAddTask },
+                onSettings = actions.onSettings,
+                onAdmin = actions.onAdmin,
+                onTypewriter = actions.onTypewriter,
+                onInterests = actions.onInterests,
+                onSources = actions.onSettings,
+                theme = themeMode,
+                onSelectTheme = onSelectTheme,
+                stories = stories,
+                tasks = tasks,
+                canOpenStories = lightEdit == null,
+                onOpenStory = openStory,
+                onToggleTask = onToggleTask,
+                onAddTask = onAddTask.takeIf { canAddTask },
+            ),
+        )
+    } else {
+        CommandSource.None
+    }
 
     AdaptiveAppShell(
         modifier = modifier,
         commands = commands,
+        keys = keys,
         bar = {
-            EditionBar(
-                name = barName,
-                nameOnPage = hasMasthead,
-                actions = actions,
-                commands = commands,
-            )
+            // Focus that reaches a bar button ends the cursor, so Enter presses the button.
+            Box(modifier = Modifier.onFocusChanged { if (it.hasFocus) cursor.index = null }) {
+                EditionBar(
+                    name = barName,
+                    nameOnPage = hasMasthead,
+                    actions = actions,
+                    commands = commands,
+                    keys = keys,
+                )
+            }
         },
     ) {
         when (state) {
@@ -173,6 +269,8 @@ fun EditionScreen(
                 tasksReadOnly = tasksReadOnly,
                 lightEdit = lightEdit,
                 typography = typography,
+                cursor = cursor.takeIf { cursorEnabled },
+                addTaskFocus = addTaskFocus,
             )
         }
     }
@@ -199,38 +297,35 @@ private data class EditionBarActions(
     val onTypewriter: (() -> Unit)?,
     val onInterests: (() -> Unit)?,
 ) {
-    /** More holds Typewriter, New edition now (busy while generating) and Interests, in that order. */
-    fun moreActions(): List<MenuAction> = buildList {
-        onTypewriter?.let { add(MenuAction(TYPEWRITER_LABEL, MatutineIcons.Keyboard, it)) }
+    /**
+     * More holds Typewriter, New edition now (busy while generating) and Interests, in that
+     * order. With a pointer the Typewriter row shows its key while the hints are visible.
+     */
+    fun moreActions(pointer: Boolean): List<MenuAction> = buildList {
+        onTypewriter?.let {
+            add(
+                MenuAction(
+                    TYPEWRITER_LABEL,
+                    MatutineIcons.Keyboard,
+                    it,
+                    shortcut = TypewriterShortcut.takeIf { pointer },
+                ),
+            )
+        }
         onNewEditionNow?.let { add(MenuAction(NEW_EDITION_NOW_LABEL, MatutineIcons.Refresh, it, busy = generating)) }
         onInterests?.let { add(MenuAction(INTERESTS_LABEL, MatutineIcons.Tag, it)) }
-    }
-
-    /**
-     * The command field's rows: the actions of the bar, so every one of them is reachable at
-     * Expanded. Story 3.6 replaces this with the front page's full command list.
-     */
-    fun commandSource(): CommandSource {
-        val commands = buildList {
-            onSettings?.let { add(Command("settings", SETTINGS_LABEL, MatutineIcons.Sliders, run = it)) }
-            onAdmin?.let { add(Command("admin", ADMIN_LABEL, MatutineIcons.Sliders, run = it)) }
-            onNewEditionNow?.let { add(Command("new-edition", NEW_EDITION_NOW_LABEL, MatutineIcons.Refresh, run = it)) }
-            onTypewriter?.let { add(Command("typewriter", TYPEWRITER_LABEL, MatutineIcons.Keyboard, run = it)) }
-            onInterests?.let { add(Command("interests", INTERESTS_LABEL, MatutineIcons.Tag, run = it)) }
-        }
-        return if (commands.isEmpty()) CommandSource.None else commandSourceOf(commands)
     }
 }
 
 internal const val SETTINGS_LABEL = "Settings"
 internal const val ADMIN_LABEL = "Admin"
-private const val NEW_EDITION_NOW_LABEL = "New edition now"
-private const val TYPEWRITER_LABEL = "Typewriter"
-private const val INTERESTS_LABEL = "Interests"
+internal const val NEW_EDITION_NOW_LABEL = "New edition now"
+internal const val TYPEWRITER_LABEL = "Typewriter"
+internal const val INTERESTS_LABEL = "Interests"
 private const val BRIEFING_LABEL = "Briefing"
 private const val CALENDAR_LABEL = "Calendar"
 private const val TASKS_LABEL = "Tasks"
-private const val ADD_A_TASK_LABEL = "Add a task"
+internal const val ADD_A_TASK_LABEL = "Add a task"
 private const val ADD_TASK_DESCRIPTION = "Add task"
 
 /** The two day columns at Medium are 40dp apart, as the story columns are. */
@@ -251,7 +346,8 @@ private const val MORNING_EDITION_LABEL = "Today's morning edition"
  * The pinned bar of the front page. The edition name docks into it after 70dp of scroll, when the
  * masthead is on the page ([nameOnPage]). At Expanded the actions are inline, with the command
  * field in the middle on a pointer; below that, Settings or Admin stays and the rest sits behind
- * More.
+ * More. With a pointer the buttons show their keys while the hints are visible, and a "Press"
+ * tooltip; New edition now has no key. The command field's key table lists [keys].
  */
 @Composable
 private fun ShellScope.EditionBar(
@@ -259,17 +355,26 @@ private fun ShellScope.EditionBar(
     nameOnPage: Boolean,
     actions: EditionBarActions,
     commands: CommandSource,
+    keys: List<KeyBinding>,
 ) {
     val docked = rememberDocked() && nameOnPage
+    val pointer = inputKind == InputKind.Pointer
     val commandField: (@Composable () -> Unit)? =
-        if (commands !== CommandSource.None && inputKind == InputKind.Pointer) {
-            { CommandField(source = commands, keys = emptyList()) }
+        if (commands !== CommandSource.None && pointer) {
+            { CommandField(source = commands, keys = keys) }
         } else {
             null
         }
     AppBar(start = BarStart.Mark(name, docked), center = commandField) {
         if (widthClass == WidthClass.Expanded) {
-            actions.onTypewriter?.let { QuietButton(TYPEWRITER_LABEL, it, icon = MatutineIcons.Keyboard) }
+            actions.onTypewriter?.let {
+                QuietButton(
+                    TYPEWRITER_LABEL,
+                    it,
+                    icon = MatutineIcons.Keyboard,
+                    shortcut = TypewriterShortcut.takeIf { pointer },
+                )
+            }
             actions.onNewEditionNow?.let {
                 SecondaryButton(
                     NEW_EDITION_NOW_LABEL,
@@ -278,19 +383,20 @@ private fun ShellScope.EditionBar(
                     busy = actions.generating,
                 )
             }
-            ChromeLink(actions)
+            ChromeLink(actions, pointer)
         } else {
-            ChromeLink(actions)
-            MoreActions(actions.moreActions())
+            ChromeLink(actions, pointer)
+            MoreActions(actions.moreActions(pointer))
         }
     }
 }
 
-/** Settings, or Admin on the web: the way out of every state. */
+/** Settings, or Admin on the web: the way out of every state. The comma is its key. */
 @Composable
-private fun RowScope.ChromeLink(actions: EditionBarActions) {
-    actions.onSettings?.let { QuietButton(SETTINGS_LABEL, it, icon = MatutineIcons.Sliders) }
-    actions.onAdmin?.let { QuietButton(ADMIN_LABEL, it, icon = MatutineIcons.Sliders) }
+private fun RowScope.ChromeLink(actions: EditionBarActions, pointer: Boolean) {
+    val shortcut = SettingsShortcut.takeIf { pointer }
+    actions.onSettings?.let { QuietButton(SETTINGS_LABEL, it, icon = MatutineIcons.Sliders, shortcut = shortcut) }
+    actions.onAdmin?.let { QuietButton(ADMIN_LABEL, it, icon = MatutineIcons.Sliders, shortcut = shortcut) }
 }
 
 /** Source notes: one `sig` line each, with the alert icon. */
@@ -390,103 +496,197 @@ private fun ShellScope.EditionContent(
     tasksReadOnly: Boolean,
     lightEdit: LightEditHooks?,
     typography: MatutineEditionTypography,
+    cursor: StoryCursor?,
+    addTaskFocus: FocusRequester,
 ) {
     val wide = editionUsesWideLayout(widthClass)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = Space.s4),
-        verticalArrangement = Arrangement.spacedBy(Space.s4),
-    ) {
-        Masthead(
-            name = edition.mastheadName,
-            date = edition.dateLine,
-            isSample = edition.isSample,
-            nameSlot = lightEdit?.let { hooks ->
-                { text, style ->
-                    LightEditLine(
-                        text = text,
-                        style = style,
-                        resetKey = hooks.resetKey,
-                        onCommit = { hooks.onCommit(LightEditField.Masthead, it) },
+    if (cursor != null) ScrollCursorIntoView(cursor)
+    // The paper: the wash is drawn first, under the text, in the same scroll container.
+    CompositionLocalProvider(LocalStoryCursor provides cursor) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (cursor == null) {
+                        Modifier
+                    } else {
+                        // Focus that reaches the page (a link, the task field) ends the cursor, so
+                        // Enter does what the focused control does.
+                        Modifier
+                            .onGloballyPositioned { cursor.paperPlaced(it) }
+                            .onFocusChanged { if (it.hasFocus) cursor.index = null }
+                    },
+                ),
+        ) {
+            if (cursor != null) {
+                GlideHighlight(target = cursor.target, modifier = Modifier.matchParentSize())
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = Space.s4),
+                verticalArrangement = Arrangement.spacedBy(Space.s4),
+            ) {
+                Masthead(
+                    name = edition.mastheadName,
+                    date = edition.dateLine,
+                    isSample = edition.isSample,
+                    nameSlot = lightEdit?.let { hooks ->
+                        { text, style ->
+                            LightEditLine(
+                                text = text,
+                                style = style,
+                                resetKey = hooks.resetKey,
+                                onCommit = { hooks.onCommit(LightEditField.Masthead, it) },
+                                modifier = Modifier.reportsTextFocusWithin(),
+                            )
+                        }
+                    },
+                    dateSlot = lightEdit?.let { hooks ->
+                        { text, style ->
+                            LightEditLine(
+                                text = text,
+                                style = style,
+                                resetKey = hooks.resetKey,
+                                onCommit = { hooks.onCommit(LightEditField.DateLine, it) },
+                                modifier = Modifier.reportsTextFocusWithin(),
+                            )
+                        }
+                    },
+                )
+                StatusLine(generating = generating)
+                if (lightEdit != null) {
+                    LightEditStatusRow(lightEdit, typography)
+                }
+                if (!notice.isNullOrBlank()) {
+                    EditionNotice(notice, actions.onSettings, actions.onAdmin)
+                }
+                edition.sourceNotes.forEach { note -> SourceNote(note) }
+                if (sameDayExtras.isNotEmpty() || edition.role == EditionRole.extra) {
+                    val choices = remember(sameDayExtras) {
+                        listOf(EditionChoice(null, MORNING_EDITION_LABEL)) +
+                            sameDayExtras.map { EditionChoice(it.id, sameDayExtraLabel(it)) }
+                    }
+                    EditionSwitcher(
+                        choices = choices,
+                        currentId = edition.id.takeIf { edition.role == EditionRole.extra },
+                        onOpenMorning = onOpenMorning,
+                        onOpenExtra = onOpenExtra,
                     )
                 }
-            },
-            dateSlot = lightEdit?.let { hooks ->
-                { text, style ->
-                    LightEditLine(
-                        text = text,
-                        style = style,
-                        resetKey = hooks.resetKey,
-                        onCommit = { hooks.onCommit(LightEditField.DateLine, it) },
-                    )
+                if (!edition.isSample && showNoTopicLine && !readOnly) {
+                    NoTopicLine(onClick = onOpenInterests)
                 }
-            },
-        )
-        StatusLine(generating = generating)
-        if (lightEdit != null) {
-            LightEditStatusRow(lightEdit, typography)
-        }
-        if (!notice.isNullOrBlank()) {
-            EditionNotice(notice, actions.onSettings, actions.onAdmin)
-        }
-        edition.sourceNotes.forEach { note -> SourceNote(note) }
-        if (sameDayExtras.isNotEmpty() || edition.role == EditionRole.extra) {
-            val choices = remember(sameDayExtras) {
-                listOf(EditionChoice(null, MORNING_EDITION_LABEL)) +
-                    sameDayExtras.map { EditionChoice(it.id, sameDayExtraLabel(it)) }
-            }
-            EditionSwitcher(
-                choices = choices,
-                currentId = edition.id.takeIf { edition.role == EditionRole.extra },
-                onOpenMorning = onOpenMorning,
-                onOpenExtra = onOpenExtra,
-            )
-        }
-        if (!edition.isSample && showNoTopicLine && !readOnly) {
-            NoTopicLine(onClick = onOpenInterests)
-        }
-        if (wide) {
-            WideEditionBody(
-                edition = edition,
-                taskSaved = taskSaved,
-                onToggleTask = onToggleTask,
-                onAddTask = onAddTask,
-                calendarPermissionOff = calendarPermissionOff,
-                onOpenCalendarPermission = onOpenCalendarPermission,
-                tasksReadOnly = tasksReadOnly,
-                lightEdit = lightEdit,
-            )
-        } else {
-            MainColumn(edition, twoColumns = false, lightEdit = lightEdit)
-            // Under the stories: two columns from 600dp of content, one under the other below it.
-            val dayBlocks: @Composable (Modifier) -> Unit = { blockModifier ->
-                CalendarBlock(
-                    events = edition.events,
-                    calendarPermissionOff = calendarPermissionOff,
-                    onOpenCalendarPermission = onOpenCalendarPermission,
-                    lightEdit = lightEdit,
-                    modifier = blockModifier,
-                )
-                TasksBlock(
-                    tasks = edition.tasks,
-                    taskSaved = taskSaved,
-                    onToggleTask = onToggleTask,
-                    onAddTask = onAddTask,
-                    tasksReadOnly = tasksReadOnly,
-                    modifier = blockModifier,
-                )
-            }
-            if (editionDayInTwoColumns(widthClass, contentWidth)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EditionDayColumnGap),
-                ) { dayBlocks(Modifier.weight(1f)) }
-            } else {
-                Column(modifier = Modifier.fillMaxWidth()) { dayBlocks(Modifier) }
+                if (wide) {
+                    WideEditionBody(
+                        edition = edition,
+                        taskSaved = taskSaved,
+                        onToggleTask = onToggleTask,
+                        onAddTask = onAddTask,
+                        calendarPermissionOff = calendarPermissionOff,
+                        onOpenCalendarPermission = onOpenCalendarPermission,
+                        tasksReadOnly = tasksReadOnly,
+                        lightEdit = lightEdit,
+                        addTaskFocus = addTaskFocus,
+                    )
+                } else {
+                    MainColumn(edition, twoColumns = false, lightEdit = lightEdit)
+                    // Under the stories: two columns from 600dp of content, one under the other below it.
+                    val dayBlocks: @Composable (Modifier) -> Unit = { blockModifier ->
+                        CalendarBlock(
+                            events = edition.events,
+                            calendarPermissionOff = calendarPermissionOff,
+                            onOpenCalendarPermission = onOpenCalendarPermission,
+                            lightEdit = lightEdit,
+                            modifier = blockModifier,
+                        )
+                        TasksBlock(
+                            tasks = edition.tasks,
+                            taskSaved = taskSaved,
+                            onToggleTask = onToggleTask,
+                            onAddTask = onAddTask,
+                            tasksReadOnly = tasksReadOnly,
+                            addTaskFocus = addTaskFocus,
+                            modifier = blockModifier,
+                        )
+                    }
+                    if (editionDayInTwoColumns(widthClass, contentWidth)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(EditionDayColumnGap),
+                        ) { dayBlocks(Modifier.weight(1f)) }
+                    } else {
+                        Column(modifier = Modifier.fillMaxWidth()) { dayBlocks(Modifier) }
+                    }
+                }
             }
         }
     }
+}
+
+/**
+ * Scrolls the page so the story with the cursor is in view, over the same 340ms as the wash (a
+ * jump under reduced motion). Nothing moves when the story is already in view. A new press
+ * while it scrolls takes over from where it is.
+ */
+@Composable
+private fun ShellScope.ScrollCursorIntoView(cursor: StoryCursor) {
+    val anchor = LocalShellContentAnchor.current
+    val density = LocalDensity.current
+    val reduced = LocalReducedMotion.current
+    val glide = tween<Float>(MatutineMotion.glide)
+    val margin = with(density) { Space.s4.toPx() }
+    val bleed = with(density) { GlideBleed.toPx() }
+    LaunchedEffect(cursor, anchor) {
+        snapshotFlow { cursor.index }.collectLatest { index ->
+            val placement = index?.let(cursor::placement) ?: return@collectLatest
+            val content = anchor?.coordinates ?: return@collectLatest
+            if (!content.isAttached || !placement.coordinates.isAttached) return@collectLatest
+            // maxValue is no limit before the first layout; then there is nothing to scroll.
+            if (scrollState.maxValue == Int.MAX_VALUE) return@collectLatest
+            val block = content.localBoundingBoxOf(placement.coordinates, clipBounds = false)
+            val viewport = content.size.height - scrollState.maxValue
+            val target = scrollToReveal(
+                scroll = scrollState.value,
+                viewport = viewport,
+                top = block.top + placement.paddingTop - bleed,
+                bottom = block.bottom - placement.paddingBottom + bleed,
+                margin = margin,
+            )
+            if (target != scrollState.value) {
+                if (reduced) scrollState.scrollTo(target) else scrollState.animateScrollTo(target, glide)
+            }
+        }
+    }
+}
+
+/**
+ * Reports to the key layer while focus is in this part of the page, so plain keys (J, A, the
+ * comma) are left to the text field in it. The key layer's own [reportsTextFocus] listens for the
+ * field itself; this one also covers a field inside a wrapper, which is where `AddField` and the
+ * web's light-edit lines are put.
+ */
+@Composable
+private fun Modifier.reportsTextFocusWithin(): Modifier {
+    val tracker = LocalTextFocus.current
+    val state = remember { TextFocusWithin() }
+    DisposableEffect(tracker) {
+        onDispose {
+            // The field left the screen while it had focus.
+            if (state.reported) tracker?.leave()
+            state.reported = false
+        }
+    }
+    return this.onFocusChanged {
+        if (it.hasFocus != state.reported) {
+            state.reported = it.hasFocus
+            if (it.hasFocus) tracker?.enter() else tracker?.leave()
+        }
+    }
+}
+
+private class TextFocusWithin {
+    var reported: Boolean = false
 }
 
 /**
@@ -504,6 +704,7 @@ private fun ShellScope.WideEditionBody(
     onOpenCalendarPermission: () -> Unit,
     tasksReadOnly: Boolean,
     lightEdit: LightEditHooks?,
+    addTaskFocus: FocusRequester,
 ) {
     val wideWindow = rememberIsWide()
     val railWidth = editionRailWidth(wideWindow)
@@ -530,6 +731,7 @@ private fun ShellScope.WideEditionBody(
                 onToggleTask = onToggleTask,
                 onAddTask = onAddTask,
                 tasksReadOnly = tasksReadOnly,
+                addTaskFocus = addTaskFocus,
             )
         }
     }
@@ -584,7 +786,7 @@ private fun BriefingBlock(briefing: String, lightEdit: LightEditHooks?) {
             style = style,
             resetKey = lightEdit.resetKey,
             singleLine = false,
-            modifier = Modifier.readingMeasure(style),
+            modifier = Modifier.readingMeasure(style).reportsTextFocusWithin(),
             onCommit = { lightEdit.onCommit(LightEditField.Briefing, it) },
         )
     } else {
@@ -639,10 +841,34 @@ private fun StoryColumn(
     }
 }
 
+/**
+ * One story at rank position [index]. With a cursor on the page (a pointer, no light edit) it
+ * reports where it sits, so the wash can glide to it and the page can scroll it into view, and it
+ * carries the cursor's underline and "Open" hint when J and K have brought the cursor here.
+ */
 @Composable
 private fun StoryItem(story: EditionStory, index: Int, lightEdit: LightEditHooks?) {
+    val cursor = LocalStoryCursor.current
+    val density = LocalDensity.current
+    val paddingTop = with(density) { storyTopPadding(story.rank).toPx() }
+    val paddingBottom = with(density) { storyBottomPadding(story.rank).toPx() }
     val onOpen = story.sourceUrl.takeIf { it.isNotBlank() }?.let { url -> { openUrl(url) } }
-    StoryBlock(story = story, onOpen = onOpen, lightEdit = lightEdit, storyIndex = index)
+    val modifier = if (cursor != null) {
+        // Before the block's own padding, so the rectangle is the whole block.
+        Modifier.onGloballyPositioned { cursor.report(index, it, paddingTop, paddingBottom) }
+    } else if (lightEdit != null) {
+        Modifier.reportsTextFocusWithin()
+    } else {
+        Modifier
+    }
+    StoryBlock(
+        story = story,
+        onOpen = onOpen,
+        modifier = modifier,
+        hasCursor = cursor?.index == index,
+        lightEdit = lightEdit,
+        storyIndex = index,
+    )
 }
 
 /**
@@ -681,6 +907,7 @@ private fun CalendarBlock(
                                 style = style,
                                 resetKey = hooks.resetKey,
                                 onCommit = { hooks.onCommit(LightEditField.EventTime(index), it) },
+                                modifier = Modifier.reportsTextFocusWithin(),
                             )
                         }
                     },
@@ -691,6 +918,7 @@ private fun CalendarBlock(
                                 style = style,
                                 resetKey = hooks.resetKey,
                                 onCommit = { hooks.onCommit(LightEditField.EventTitle(index), it) },
+                                modifier = Modifier.reportsTextFocusWithin(),
                             )
                         }
                     },
@@ -711,6 +939,7 @@ private fun TasksBlock(
     onToggleTask: (Int) -> Unit,
     onAddTask: (String) -> Unit,
     tasksReadOnly: Boolean,
+    addTaskFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -738,7 +967,12 @@ private fun TasksBlock(
                     onAddTask(title)
                     true
                 },
-                modifier = Modifier.padding(top = Space.s3),
+                // The key (A) and the "Add a task" command focus the field through this requester.
+                // The field has no focus report of its own, so it is reported from around it.
+                modifier = Modifier
+                    .padding(top = Space.s3)
+                    .focusRequester(addTaskFocus)
+                    .reportsTextFocusWithin(),
             )
         }
     }
