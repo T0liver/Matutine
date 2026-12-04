@@ -3,7 +3,6 @@ package hu.toliver.matutine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +13,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.ComposeViewport
 import hu.toliver.matutine.admin.AdminScreen
 import hu.toliver.matutine.edition.Edition
@@ -24,11 +24,20 @@ import hu.toliver.matutine.edition.decodeEdition
 import hu.toliver.matutine.edition.decodeReaderSettings
 import hu.toliver.matutine.edition.webPaperGate
 import hu.toliver.matutine.settings.InterestsScreen
-import hu.toliver.matutine.theme.LocalMatutineEditionTypography
-import hu.toliver.matutine.theme.NewsprintColors
+import hu.toliver.matutine.ui.components.EmptyKind
+import hu.toliver.matutine.ui.components.EmptyStateView
 import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
+import matutine.app.shared.generated.resources.Res
+import matutine.app.shared.generated.resources.newsreader_medium
+import matutine.app.shared.generated.resources.newsreader_semibold
+import matutine.app.shared.generated.resources.schibsted_grotesk_medium
+import matutine.app.shared.generated.resources.schibsted_grotesk_regular
+import matutine.app.shared.generated.resources.schibsted_grotesk_semibold
+import matutine.app.shared.generated.resources.source_serif4_regular
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.preloadFont
 
 private sealed interface WebPaperScreen {
     data object Edition : WebPaperScreen
@@ -43,8 +52,31 @@ fun main() {
     val initialToken = tokenFromDom ?: tokenFromSession.orEmpty()
     val initialEditionJson = consumeBootstrapEditionJson()
     ComposeViewport {
-        ServerPaperApp(initialToken = initialToken, initialEditionJson = initialEditionJson)
+        WhenFontsAreLoaded {
+            ServerPaperApp(initialToken = initialToken, initialEditionJson = initialEditionJson)
+        }
     }
+}
+
+/**
+ * Holds the first Compose frame until the six font files of `MatutineFonts` have loaded, so the
+ * paper opens in its own type and never reflows from a fallback face. On the web `Font(...)`
+ * returns a placeholder until the bytes arrive. These calls start the same loads, with the same
+ * weights `MatutineFonts` registers, so its `Font(...)` calls then find the bytes in the cache.
+ * Until then nothing is drawn: the page behind the canvas is already on `--bg`.
+ */
+@OptIn(ExperimentalResourceApi::class)
+@Composable
+private fun WhenFontsAreLoaded(content: @Composable () -> Unit) {
+    val fonts = listOf(
+        preloadFont(Res.font.newsreader_medium, FontWeight.Medium),
+        preloadFont(Res.font.newsreader_semibold, FontWeight.SemiBold),
+        preloadFont(Res.font.source_serif4_regular, FontWeight.Normal),
+        preloadFont(Res.font.schibsted_grotesk_regular, FontWeight.Normal),
+        preloadFont(Res.font.schibsted_grotesk_medium, FontWeight.Medium),
+        preloadFont(Res.font.schibsted_grotesk_semibold, FontWeight.SemiBold),
+    )
+    if (fonts.all { it.value != null }) content()
 }
 
 @Composable
@@ -197,16 +229,15 @@ fun ServerPaperApp(
 
 @Composable
 private fun OpeningPaperChrome() {
-    val typography = LocalMatutineEditionTypography.current
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(NewsprintColors.chrome),
+            .background(MatutineTheme.colors.bg),
     ) {
         if (readStoredBearerToken().isNullOrBlank()) {
-            Text(
-                text = "Reload this page to enter a token.",
-                style = typography.body.copy(color = NewsprintColors.ink),
+            EmptyStateView(
+                message = "Reload this page to enter a token.",
+                kind = EmptyKind.Full,
             )
         }
     }
