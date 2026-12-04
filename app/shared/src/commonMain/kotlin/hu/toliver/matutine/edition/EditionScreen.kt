@@ -59,12 +59,16 @@ import hu.toliver.matutine.theme.MatutineEditionTypography
 import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
 import hu.toliver.matutine.ui.components.NoticeUnderlineOffset
 import hu.toliver.matutine.ui.components.NoticeUnderlineThickness
+import hu.toliver.matutine.ui.components.EmptyStateView
+import hu.toliver.matutine.ui.components.Hairline
 import hu.toliver.matutine.ui.components.QuietButton
+import hu.toliver.matutine.ui.components.SectionHeader
 import hu.toliver.matutine.ui.components.SecondaryButton
 import hu.toliver.matutine.ui.components.paper.EditionChoice
 import hu.toliver.matutine.ui.components.paper.EditionSwitcher
 import hu.toliver.matutine.ui.components.paper.Masthead
 import hu.toliver.matutine.ui.components.paper.StatusLine
+import hu.toliver.matutine.ui.components.paper.StoryBlock
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
@@ -87,6 +91,7 @@ import hu.toliver.matutine.ui.theme.WidthClass
 import hu.toliver.matutine.ui.theme.controlHeight
 import hu.toliver.matutine.ui.theme.focusRing
 import hu.toliver.matutine.ui.theme.minTouchTarget
+import hu.toliver.matutine.ui.theme.readingMeasure
 import hu.toliver.matutine.ui.theme.rememberIsWide
 import hu.toliver.matutine.ui.theme.tween
 
@@ -230,6 +235,7 @@ internal const val ADMIN_LABEL = "Admin"
 private const val NEW_EDITION_NOW_LABEL = "New edition now"
 private const val TYPEWRITER_LABEL = "Typewriter"
 private const val INTERESTS_LABEL = "Interests"
+private const val BRIEFING_LABEL = "Briefing"
 private const val MORNING_EDITION_LABEL = "Today's morning edition"
 
 /**
@@ -444,9 +450,7 @@ private fun ShellScope.EditionContent(
                 typography = typography,
             )
         } else {
-            Spacer(Modifier.height(Space.s2))
-            BriefingBlock(edition.briefing, typography, lightEdit)
-            StoryBlock(edition.stories, typography, lightEdit)
+            MainColumn(edition, twoColumns = false, lightEdit = lightEdit)
             CalendarBlock(edition.events, calendarPermissionOff, onOpenCalendarPermission, typography, lightEdit)
             TaskBlock(
                 tasks = edition.tasks,
@@ -475,21 +479,14 @@ private fun ShellScope.WideEditionBody(
     val wideWindow = rememberIsWide()
     val railWidth = editionRailWidth(wideWindow)
     val twoColumns = editionStoriesInTwoColumns(wideWindow, editionMainColumnWidth(contentWidth, railWidth))
-    Spacer(Modifier.height(Space.s2))
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Space.s8),
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(Space.s4),
         ) {
-            BriefingBlock(edition.briefing, typography, lightEdit)
-            if (twoColumns) {
-                StoryBlockTwoColumns(edition.stories, typography, lightEdit)
-            } else {
-                StoryBlock(edition.stories, typography, lightEdit)
-            }
+            MainColumn(edition, twoColumns, lightEdit)
         }
         VerticalDivider(
             modifier = Modifier.fillMaxHeight(),
@@ -537,146 +534,90 @@ private fun LightEditStatusRow(lightEdit: LightEditHooks, typography: MatutineEd
     }
 }
 
+/** The main column: the briefing, the page rule, then the stories in rank order. */
 @Composable
-private fun BriefingBlock(briefing: String, typography: MatutineEditionTypography, lightEdit: LightEditHooks?) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionLabel("Briefing", typography)
-        if (lightEdit != null) {
-            LightEditLine(
-                text = briefing,
-                style = typography.briefing,
-                resetKey = lightEdit.resetKey,
-                singleLine = false,
-                onCommit = { lightEdit.onCommit(LightEditField.Briefing, it) },
-            )
-        } else {
-            Text(text = briefing, style = typography.briefing)
-        }
+private fun MainColumn(
+    edition: Edition,
+    twoColumns: Boolean,
+    lightEdit: LightEditHooks?,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BriefingBlock(edition.briefing, lightEdit)
+        Spacer(Modifier.height(Space.s6))
+        Box(modifier = Modifier.fillMaxWidth().height(StoriesRuleThickness).background(MatutineTheme.colors.ink))
+        Stories(edition.stories, twoColumns, lightEdit)
     }
 }
 
 @Composable
-private fun StoryBlock(
+private fun BriefingBlock(briefing: String, lightEdit: LightEditHooks?) {
+    val style = MatutineTheme.type.briefing.copy(color = MatutineTheme.colors.ink)
+    SectionHeader(BRIEFING_LABEL)
+    if (lightEdit != null) {
+        LightEditLine(
+            text = briefing,
+            style = style,
+            resetKey = lightEdit.resetKey,
+            singleLine = false,
+            modifier = Modifier.readingMeasure(style),
+            onCommit = { lightEdit.onCommit(LightEditField.Briefing, it) },
+        )
+    } else {
+        Text(text = briefing, style = style, modifier = Modifier.readingMeasure(style))
+    }
+}
+
+/**
+ * The stories in the order they arrive (rank is data, the client never re-sorts). The lead spans
+ * the column. The rest follow under hairlines, in one column or, when [twoColumns], split by
+ * [storiesForTwoColumns] so reading goes down the left column and then the right.
+ */
+@Composable
+private fun Stories(
     stories: List<EditionStory>,
-    typography: MatutineEditionTypography,
+    twoColumns: Boolean,
     lightEdit: LightEditHooks?,
 ) {
     if (stories.isEmpty()) {
-        Text(text = EditionCopy.NO_STORIES, style = typography.body)
+        EmptyStateView(message = EditionCopy.NO_STORIES)
         return
     }
-    StoryColumn(stories, typography, lightEdit)
-}
-
-@Composable
-private fun StoryBlockTwoColumns(
-    stories: List<EditionStory>,
-    typography: MatutineEditionTypography,
-    lightEdit: LightEditHooks?,
-) {
-    if (stories.isEmpty()) {
-        Text(text = EditionCopy.NO_STORIES, style = typography.body)
-        return
-    }
-    val (left, right) = storiesForTwoColumns(stories)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            StoryColumn(left, typography, lightEdit, storyOffset = 0)
+    val lead = stories.first()
+    val rest = stories.drop(1)
+    StoryItem(lead, 0, lightEdit)
+    if (rest.isEmpty()) return
+    Hairline()
+    if (twoColumns) {
+        val (left, right) = storiesForTwoColumns(rest)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Space.s10),
+        ) {
+            Column(modifier = Modifier.weight(1f)) { StoryColumn(left, 1, lightEdit) }
+            Column(modifier = Modifier.weight(1f)) { StoryColumn(right, 1 + left.size, lightEdit) }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            StoryColumn(right, typography, lightEdit, storyOffset = left.size)
-        }
+    } else {
+        StoryColumn(rest, 1, lightEdit)
     }
 }
 
+/** [stories] one under the other with a hairline between them; [firstIndex] is the first one's rank position. */
 @Composable
 private fun StoryColumn(
     stories: List<EditionStory>,
-    typography: MatutineEditionTypography,
+    firstIndex: Int,
     lightEdit: LightEditHooks?,
-    storyOffset: Int = 0,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        if (stories.isEmpty()) {
-            return
-        }
-        stories.forEachIndexed { index, story ->
-            if (index > 0) {
-                Spacer(Modifier.height(12.dp))
-                HairlineDivider()
-                Spacer(Modifier.height(12.dp))
-            }
-            StoryRow(story, typography, lightEdit, storyOffset + index)
-        }
+    stories.forEachIndexed { index, story ->
+        if (index > 0) Hairline()
+        StoryItem(story, firstIndex + index, lightEdit)
     }
 }
 
 @Composable
-private fun StoryRow(
-    story: EditionStory,
-    typography: MatutineEditionTypography,
-    lightEdit: LightEditHooks?,
-    storyIndex: Int,
-) {
-    val headlineStyle = when (story.rank) {
-        StoryRank.lead -> typography.leadCompact
-        StoryRank.secondary -> typography.story
-        StoryRank.note -> typography.note
-    }
-    val accessible = "${story.sourceName}: ${story.headline}"
-    val touchTarget = if (LocalInputKind.current == InputKind.Touch) {
-        Modifier.minimumInteractiveComponentSize()
-    } else {
-        Modifier
-    }
-    val openStory = lightEdit == null && story.sourceUrl.isNotBlank()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(touchTarget)
-            .then(
-                if (openStory) {
-                    Modifier
-                        .clickable { openUrl(story.sourceUrl) }
-                        .semantics { contentDescription = accessible }
-                } else {
-                    Modifier
-                },
-            ),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (lightEdit != null) {
-            LightEditLine(
-                text = story.headline,
-                style = headlineStyle,
-                resetKey = lightEdit.resetKey,
-                onCommit = { lightEdit.onCommit(LightEditField.StoryHeadline(storyIndex), it) },
-            )
-            LightEditLine(
-                text = story.sourceName,
-                style = typography.meta,
-                resetKey = lightEdit.resetKey,
-                onCommit = { lightEdit.onCommit(LightEditField.StorySource(storyIndex), it) },
-            )
-            LightEditLine(
-                text = story.deck,
-                style = typography.body,
-                resetKey = lightEdit.resetKey,
-                singleLine = false,
-                onCommit = { lightEdit.onCommit(LightEditField.StoryDeck(storyIndex), it) },
-            )
-        } else {
-            Text(text = story.headline, style = headlineStyle)
-            Text(
-                text = story.sourceName,
-                style = typography.meta,
-            )
-            Text(text = story.deck, style = typography.body)
-        }
-    }
+private fun StoryItem(story: EditionStory, index: Int, lightEdit: LightEditHooks?) {
+    val onOpen = story.sourceUrl.takeIf { it.isNotBlank() }?.let { url -> { openUrl(url) } }
+    StoryBlock(story = story, onOpen = onOpen, lightEdit = lightEdit, storyIndex = index)
 }
 
 @Composable

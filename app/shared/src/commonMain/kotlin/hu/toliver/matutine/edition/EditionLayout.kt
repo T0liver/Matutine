@@ -21,6 +21,9 @@ internal val EditionRailGap: Dp = Space.s16
 fun editionMainColumnWidth(contentWidth: Dp, railWidth: Dp): Dp =
     (contentWidth - railWidth - EditionRailGap).coerceAtLeast(0.dp)
 
+/** The 2dp `ink` rule the stories start under. */
+internal val StoriesRuleThickness: Dp = 2.dp
+
 /** The stories after the lead sit in one column when the main column is narrower than this. */
 internal val EditionTwoColumnMinWidth: Dp = 600.dp
 
