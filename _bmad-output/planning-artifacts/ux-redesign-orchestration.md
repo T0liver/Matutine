@@ -1,10 +1,6 @@
 # Matutine redesign: orchestrator brief
 
-This brief is for the main session that runs the redesign. That session plans and delegates; subagents write the code. Start a new session in the repository root and send:
-
-> Read `_bmad-output/planning-artifacts/ux-redesign-orchestration.md` and run the redesign. Use a workflow.
-
-Without "Use a workflow", follow the same loop with plain subagents.
+This brief is for the main session that runs the redesign. That session plans and delegates; subagents write the code, review it and verify it. Start a new session in the repository root and point it at this file.
 
 ## Inputs
 
@@ -18,14 +14,14 @@ Without "Use a workflow", follow the same loop with plain subagents.
 
 ## Agents
 
-The model and effort come from each agent's definition in `.claude/agents/`. Do not override them.
+The agent definitions in `.claude/agents/` do not pin a model. The `Model` column in `ux-redesign-epics.md` (`Sonnet 5.5` vs `Composer 2.5`) is treated as the complexity tier that picks `story-builder` vs `screen-builder`. When launching subagents through the `Task` tool in Cursor, pass these Gemini models explicitly (or override only when the owner asks):
 
-| Agent | Model, effort | Job |
+| Agent | Model (`Task` slug) | Job |
 |---|---|---|
-| `story-builder` | Sonnet, high | Stories whose Model column says Sonnet 5.5 (all of Epics 1–2, the spikes, and core or view-model work) |
-| `screen-builder` | Sonnet, medium | Stories whose Model column says Composer 2.5. That model is Cursor's; this agent stands in for it |
-| `story-reviewer` | Sonnet, high | Read-only review of every story before its commit |
-| `verifier` | Sonnet, high | Runs the apps and takes screenshots for every story that changes what a screen looks like; also runs 8.2 and 9.5 |
+| `story-builder` | `gemini-4-carbon-high` | Stories whose Model column says Sonnet 5.5 (spikes, core/server/view-model work, typewriter internals, Sources backend, 8.2/9.5 fixes) |
+| `screen-builder` | `gemini-4-hydrogen-high` | Stories whose Model column says Composer 2.5 (screen assembly from finished components against the spec) |
+| `story-reviewer` | `gemini-4-carbon-high` | Read-only review of every story before its commit |
+| `verifier` | `gemini-4-neon-high` | Runs Android (`Medium_Phone`), Desktop and web, and checks screenshots for every story that changes what a screen looks like; also runs 8.2 and 9.5 |
 
 ## Decisions
 
@@ -81,7 +77,7 @@ Stop and report to the owner:
 
 ## Parallel work
 
-Sequential is the default. Run stories in parallel only from these lanes, each in its own worktree (`isolation: "worktree"`), and merge them into `redesign/implementation` one at a time after each passes review:
+Sequential is the default in Cursor. Run stories in parallel only when the owner explicitly asks for it, from these safe lanes, merging them into `redesign/implementation` one at a time after each passes review:
 
 | After | Parallel lane | Why it is safe |
 |---|---|---|
@@ -98,3 +94,4 @@ Never run two stories that edit the same file at the same time. Never run two ve
 - Do not change `DESIGN.md`, the spec or the epics to make a story pass. If a document is wrong, stop and ask.
 - In committed files, write the Android SDK as `~/Android/Sdk`, never an absolute home path.
 - Keep the progress log current, so a new session can resume from it.
+- On Windows PowerShell, ensure `ANDROID_HOME` is set (`$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"`) before running `.\gradlew.bat check`.

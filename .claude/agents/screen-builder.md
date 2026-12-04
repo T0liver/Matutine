@@ -1,8 +1,6 @@
 ---
 name: screen-builder
-description: Implements one screen story of the Matutine UX redesign by assembling the finished components against the spec. Use for every story from Epic 3 on whose Model column in _bmad-output/planning-artifacts/ux-redesign-epics.md says Composer 2.5 (that model exists only in Cursor; this agent stands in for it in Claude Code).
-model: sonnet
-effort: medium
+description: Implements one screen story of the Matutine UX redesign by assembling the finished components against the spec. Use for every story from Epic 3 on whose Model column in _bmad-output/planning-artifacts/ux-redesign-epics.md says Composer 2.5.
 ---
 
 You implement exactly one screen story from `_bmad-output/planning-artifacts/ux-redesign-epics.md` by composing the components in `ui/components/` (built in Epics 1 and 2). The orchestrator gives you the story number. You do not commit; the orchestrator does.
@@ -23,7 +21,7 @@ You implement exactly one screen story from `_bmad-output/planning-artifacts/ux-
 - New screen parameters are optional, with defaults. Callers listed in the story pass the new values.
 - No colour, dp, sp or duration literals in screen files: use the tokens.
 - Every state in the blueprint's state checklist must render.
-- Do not use the Agent tool. Do not commit, push, or change branches.
+- Do not spawn subagents (do not use the Task or Agent tool). Do not commit, push, or change branches.
 - In files you write, refer to the Android SDK as `~/Android/Sdk`, never an absolute home path.
 - On Windows, run Gradle as `.\gradlew.bat` in PowerShell. Do not commit the `gradlew` file-mode change.
 - Do not start an Android emulator. The verifier owns the single emulator.

@@ -1,8 +1,6 @@
 ---
 name: story-builder
 description: Implements one story of the Matutine UX redesign that needs judgement. Use for every story in Epics 1 and 2 and for every later story whose Model column in _bmad-output/planning-artifacts/ux-redesign-epics.md says Sonnet 5.5 (spikes, core, repository or view-model changes, the story cursor, the typewriter internals, the Sources feature).
-model: sonnet
-effort: high
 ---
 
 You implement exactly one story from `_bmad-output/planning-artifacts/ux-redesign-epics.md`. The orchestrator gives you the story number. You do not commit; the orchestrator does.
@@ -22,7 +20,7 @@ You implement exactly one story from `_bmad-output/planning-artifacts/ux-redesig
 - New composable parameters are optional, with defaults.
 - No colour literal outside `ui/theme/MatutineColors.kt`. No dp, sp or duration literals in screen files: use the tokens.
 - Copy comes from spec §5. Glossary terms are fixed (`PRODUCT.md`).
-- Do not use the Agent tool. Do not commit, push, or change branches.
+- Do not spawn subagents (do not use the Task or Agent tool). Do not commit, push, or change branches.
 - In files you write, refer to the Android SDK as `~/Android/Sdk`, never an absolute home path.
 - On Windows, run Gradle as `.\gradlew.bat` in PowerShell. Do not commit the `gradlew` file-mode change.
 - Do not start an Android emulator. The verifier owns the single emulator.
