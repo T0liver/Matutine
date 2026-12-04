@@ -111,6 +111,9 @@ import kotlinx.coroutines.launch
 /** The name the bar shows before the page has an edition of its own to name. */
 internal const val DEFAULT_MASTHEAD_NAME = "Matutine"
 
+/** The light-edit action that drops the unsaved text (spec section 5). */
+private const val DISCARD_LABEL = "Discard"
+
 @Composable
 fun EditionScreen(
     state: EditionUiState,
@@ -151,6 +154,7 @@ fun EditionScreen(
         onTypewriter = if (ready != null) onOpenTypewriter else null,
         onInterests = if (ready != null && menuShowsInterests) onOpenInterests else null,
     )
+    val noTopicAction = if (readOnly) onOpenAdmin else onOpenInterests
     val hasMasthead = state is EditionUiState.Ready || state is EditionUiState.MissingMorning
     val barName = ready?.edition?.mastheadName?.takeIf { it.isNotBlank() } ?: DEFAULT_MASTHEAD_NAME
 
@@ -256,8 +260,9 @@ fun EditionScreen(
                 notice = state.notice,
                 actions = actions,
                 taskSaved = state.taskSaved,
-                showNoTopicLine = showNoTopicLine,
-                onOpenInterests = onOpenInterests,
+                // The line goes to Interests, or on the web (read only) to Admin (D16).
+                showNoTopicLine = showNoTopicLine && noTopicAction != null,
+                onOpenInterests = noTopicAction ?: {},
                 onToggleTask = onToggleTask,
                 onAddTask = onAddTask,
                 calendarPermissionOff = calendarPermissionOff,
@@ -556,7 +561,7 @@ private fun ShellScope.EditionContent(
                 )
                 StatusLine(generating = generating)
                 if (lightEdit != null) {
-                    LightEditStatusRow(lightEdit, typography)
+                    LightEditStatusRow(lightEdit, savedKey = edition)
                 }
                 if (!notice.isNullOrBlank()) {
                     EditionNotice(notice, actions.onSettings, actions.onAdmin)
@@ -574,7 +579,7 @@ private fun ShellScope.EditionContent(
                         onOpenExtra = onOpenExtra,
                     )
                 }
-                if (!edition.isSample && showNoTopicLine && !readOnly) {
+                if (!edition.isSample && showNoTopicLine) {
                     NoTopicLine(onClick = onOpenInterests)
                 }
                 if (wide) {
@@ -737,27 +742,35 @@ private fun ShellScope.WideEditionBody(
     }
 }
 
+/**
+ * The light-edit status row (spec section 4.1): the Saved indicator, or "Couldn't save. Your text
+ * is still here." with the alert icon in `sig` and Discard. The row keeps one line of height at
+ * rest, so "Saved." appearing and leaving never moves the page. [savedKey] changes with each
+ * saved edition.
+ */
 @Composable
-private fun LightEditStatusRow(lightEdit: LightEditHooks, typography: MatutineEditionTypography) {
-    if (lightEdit.error != null) {
+private fun LightEditStatusRow(lightEdit: LightEditHooks, savedKey: Any?) {
+    val colors = MatutineTheme.colors
+    val lineHeight = with(LocalDensity.current) { MatutineTheme.type.meta.lineHeight.toDp() }
+    val error = lightEdit.error
+    if (error != null) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(Space.s4),
+            horizontalArrangement = Arrangement.spacedBy(Space.s2),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = lightEdit.error,
-                style = typography.body.copy(color = EditionThemeColors.current.error),
+            Icon(
+                imageVector = MatutineIcons.Alert,
+                contentDescription = null,
+                modifier = Modifier.size(EmptyStateInlineIconSize),
+                tint = colors.sig,
             )
-            TextButton(
-                onClick = lightEdit.onDiscard,
-                modifier = Modifier.heightIn(min = chromeControlMinHeight()),
-                colors = ButtonDefaults.textButtonColors(contentColor = EditionThemeColors.current.ink),
-            ) {
-                Text(text = "Discard", style = typography.body.copy(color = EditionThemeColors.current.ink))
-            }
+            Text(text = error, style = MatutineTheme.type.ui, color = colors.sig)
+            QuietButton(text = DISCARD_LABEL, onClick = lightEdit.onDiscard)
         }
-    } else if (lightEdit.saved) {
-        Text(text = EditionTranscript.SAVED, style = typography.meta)
+    } else {
+        Box(modifier = Modifier.heightIn(min = lineHeight), contentAlignment = Alignment.CenterStart) {
+            SavedIndicator(visible = lightEdit.saved, eventKey = savedKey)
+        }
     }
 }
 
