@@ -19,15 +19,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,11 +49,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -66,6 +62,7 @@ import androidx.compose.ui.unit.IntOffset
 import hu.toliver.matutine.edition.ADMIN_LABEL
 import hu.toliver.matutine.edition.EditionCopy
 import hu.toliver.matutine.settings.InterestChoices
+import hu.toliver.matutine.ui.components.AddField
 import hu.toliver.matutine.ui.components.AppTextField
 import hu.toliver.matutine.ui.components.ChipSummaryRow
 import hu.toliver.matutine.ui.components.DataCard
@@ -78,6 +75,10 @@ import hu.toliver.matutine.ui.components.SavedIndicator
 import hu.toliver.matutine.ui.components.SecondaryButton
 import hu.toliver.matutine.ui.components.SkeletonBlock
 import hu.toliver.matutine.ui.components.SubHeader
+import hu.toliver.matutine.ui.components.UndoNotice
+import hu.toliver.matutine.ui.components.paper.Monogram
+import hu.toliver.matutine.ui.components.paper.SourceRow
+import hu.toliver.matutine.ui.components.paper.sourceHost
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
@@ -90,7 +91,9 @@ import hu.toliver.matutine.ui.components.shell.LocalShellContentAnchor
 import hu.toliver.matutine.ui.components.shell.LocalTextFocus
 import hu.toliver.matutine.ui.components.shell.ShellScope
 import hu.toliver.matutine.ui.components.shell.commandSourceOf
+import hu.toliver.matutine.ui.components.shell.queryWords
 import hu.toliver.matutine.ui.components.shell.stickyInScroll
+import hu.toliver.matutine.ui.components.shell.undoKeyBinding
 import hu.toliver.matutine.ui.components.skeletonContainer
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
@@ -170,12 +173,18 @@ private const val GENERATE_LABEL = "Generate today's edition"
 private const val INTERESTS_LABEL = "Interests"
 private const val GO_TO_SECTION_LABEL = "Go to a section"
 private const val GO_TO_PREFIX = "Go to: "
+private const val UNDO_REMOVAL_LABEL = "Undo a removal"
 private const val NO_TOPICS_YET = "No topics yet"
 private const val NO_FEEDS_YET = "No feeds yet. The front page shows the sample edition until you add one."
-private const val FEED_LABEL = "Feed"
+private const val ADDRESS_LABEL = "Address"
+private const val ADD_A_FEED_LABEL = "Add a feed"
+private const val ADD_A_FEED_COMMAND_PREFIX = "Add a feed: "
 private const val FEED_PLACEHOLDER = "Feed or website address"
 private const val REMOVE_LABEL = "Remove"
-private const val ADD_ANOTHER_LABEL = "Add another"
+private const val REMOVED_PREFIX = "Removed "
+private const val REMOVED_SUFFIX = "."
+private const val OPEN_QUOTE = "“"
+private const val CLOSE_QUOTE = "”"
 private const val NEWS_LABEL = "News"
 private const val CALENDARS_LABEL = "Calendars"
 private const val CALENDAR_LINK_LABEL = "Calendar link"
@@ -194,6 +203,8 @@ private const val GEMINI_KEY_LABEL = "Gemini key"
 private const val GEMINI_KEY_HELP = "Without a key, the briefing is assembled from headlines."
 private const val TOKEN_LABEL = "Token"
 
+private const val ADMIN_DYNAMIC_MIN_QUERY = 2
+private const val ADMIN_DYNAMIC_GO_TO_MAX = 3
 private const val SKELETON_LABEL_FRACTION = 0.3f
 private const val SKELETON_CHIP_ROW_FRACTION = 0.55f
 
@@ -206,6 +217,8 @@ internal fun adminKeyBindings(
     onJumpToGroup: (AdminGroup) -> Unit,
     onGenerate: () -> Unit,
     onBack: () -> Unit,
+    undoEnabled: Boolean = false,
+    onUndo: () -> Unit = {},
 ): List<KeyBinding> = buildList {
     AdminGroup.entries.forEach { group ->
         add(
@@ -230,6 +243,13 @@ internal fun adminKeyBindings(
             label = RETURN_TO_EDITION_LABEL,
             enabled = true,
             run = onBack,
+        ),
+    )
+    add(
+        undoKeyBinding(
+            label = UNDO_REMOVAL_LABEL,
+            enabled = undoEnabled,
+            onUndo = onUndo,
         ),
     )
 }
@@ -287,6 +307,94 @@ internal fun adminStaticCommands(
     }
 }
 
+internal fun adminFeedDisplayName(url: String): String =
+    sourceHost(url).ifBlank { url.trim() }
+
+internal fun adminFeedUndoMessage(name: String): String =
+    "$REMOVED_PREFIX$name$REMOVED_SUFFIX"
+
+internal fun adminVisibleFeedIndices(
+    feedUrls: List<String>,
+    failedPendingIndex: Int? = null,
+    expandedIndex: Int? = null,
+): List<Int> = feedUrls.indices.filter { index ->
+    index != failedPendingIndex && (feedUrls[index].isNotBlank() || index == expandedIndex)
+}
+
+internal fun addFeedAtEnd(
+    currentSize: Int,
+    url: String,
+    failedPendingIndex: Int? = null,
+    onAddFeed: () -> Unit,
+    onFeedUrlChange: (Int, String) -> Unit,
+    onSaveFeed: () -> Unit,
+): Int {
+    if (failedPendingIndex != null) {
+        onFeedUrlChange(failedPendingIndex, "")
+    }
+    onAddFeed()
+    onFeedUrlChange(currentSize, url)
+    onSaveFeed()
+    return currentSize
+}
+
+internal fun isAdminAddFeedQuery(query: String): Boolean {
+    val trimmed = query.trim()
+    return trimmed.length >= ADMIN_DYNAMIC_MIN_QUERY &&
+        '.' in trimmed &&
+        trimmed.none { it.isWhitespace() } &&
+        trimmed.any { it.isLetterOrDigit() }
+}
+
+internal fun adminDynamicFeedCommands(
+    loading: Boolean,
+    feedUrls: List<String>,
+    query: String,
+    failedPendingIndex: Int? = null,
+    onOpenFeed: ((Int) -> Unit)? = null,
+    onAddFeedUrl: ((String) -> Unit)? = null,
+): List<Command> {
+    if (loading) return emptyList()
+    val trimmed = query.trim()
+    if (trimmed.length < ADMIN_DYNAMIC_MIN_QUERY) return emptyList()
+    val words = queryWords(trimmed)
+    return buildList {
+        if (onOpenFeed != null) {
+            adminVisibleFeedIndices(feedUrls, failedPendingIndex)
+                .filter { index ->
+                    val url = feedUrls[index]
+                    val host = adminFeedDisplayName(url)
+                    val haystack = "$host $url".lowercase()
+                    words.all { it in haystack }
+                }
+                .take(ADMIN_DYNAMIC_GO_TO_MAX)
+                .forEach { index ->
+                    val url = feedUrls[index]
+                    val host = adminFeedDisplayName(url)
+                    add(
+                        Command(
+                            id = "go-feed-$index",
+                            label = GO_TO_PREFIX + host,
+                            icon = MatutineIcons.Rss,
+                            aliases = url,
+                            run = { onOpenFeed(index) },
+                        ),
+                    )
+                }
+        }
+        if (onAddFeedUrl != null && isAdminAddFeedQuery(trimmed)) {
+            add(
+                Command(
+                    id = "add-feed-text",
+                    label = ADD_A_FEED_COMMAND_PREFIX + OPEN_QUOTE + trimmed + CLOSE_QUOTE,
+                    icon = MatutineIcons.Plus,
+                    run = { onAddFeedUrl(trimmed) },
+                ),
+            )
+        }
+    }
+}
+
 internal fun adminCommandSource(
     loading: Boolean,
     generating: Boolean,
@@ -294,6 +402,10 @@ internal fun adminCommandSource(
     onOpenInterests: () -> Unit,
     onGenerate: () -> Unit,
     onBack: () -> Unit,
+    feedUrls: List<String> = emptyList(),
+    failedPendingIndex: Int? = null,
+    onOpenFeed: ((Int) -> Unit)? = null,
+    onAddFeedUrl: ((String) -> Unit)? = null,
 ): CommandSource = commandSourceOf(
     adminStaticCommands(
         loading = loading,
@@ -303,7 +415,16 @@ internal fun adminCommandSource(
         onGenerate = onGenerate,
         onBack = onBack,
     ),
-)
+) { query ->
+    adminDynamicFeedCommands(
+        loading = loading,
+        feedUrls = feedUrls,
+        query = query,
+        failedPendingIndex = failedPendingIndex,
+        onOpenFeed = onOpenFeed,
+        onAddFeedUrl = onAddFeedUrl,
+    )
+}
 
 internal fun adminTopicChips(topics: List<String>): List<Pair<String, Boolean>> {
     val known = InterestChoices.toSet()
@@ -381,6 +502,51 @@ fun AdminScreen(
     var isJumping by remember { mutableStateOf(false) }
     var pendingJump by remember { mutableStateOf<Pair<AdminGroup, Int>?>(null) }
     var jumpRequest by remember { mutableIntStateOf(0) }
+    val feedTracker = remember { AdminFeedUiTracker() }
+    var pendingUndo by remember { mutableStateOf<RemovedFeedUndo?>(null) }
+    var undoCounter by remember { mutableIntStateOf(0) }
+
+    val failedPendingIndex = feedTracker.failedPendingIndex(feedUrls, feedError)
+    val visibleFeedIndices = adminVisibleFeedIndices(
+        feedUrls = feedUrls,
+        failedPendingIndex = failedPendingIndex,
+        expandedIndex = feedTracker.expandedIndex,
+    )
+
+    LaunchedEffect(feedUrls, feedError) {
+        feedTracker.sync(feedUrls, feedError)
+    }
+
+    val performAddFeed: (String) -> Unit = { rawUrl ->
+        val entry = rawUrl.trim()
+        if (entry.isNotEmpty()) {
+            val newIndex = addFeedAtEnd(
+                currentSize = feedUrls.size,
+                url = entry,
+                failedPendingIndex = failedPendingIndex,
+                onAddFeed = onAddFeed,
+                onFeedUrlChange = onFeedUrlChange,
+                onSaveFeed = onSaveFeed,
+            )
+            feedTracker.latchedFailedPendingIndex = null
+            feedTracker.lastAction = AdminFeedAction.Add
+            feedTracker.pendingAddIndex = newIndex
+            feedTracker.pendingAddUrl = entry
+        }
+    }
+
+    val undoRemovedFeed: () -> Unit = {
+        val undo = pendingUndo
+        if (undo != null) {
+            pendingUndo = null
+            performAddFeed(undo.url)
+        }
+    }
+
+    val runGenerate: () -> Unit = {
+        feedTracker.clearAddTracking(feedUrls, feedError, nextAction = null, onFeedUrlChange = onFeedUrlChange)
+        onGenerate()
+    }
 
     val jumpToGroup: (AdminGroup) -> Unit = { group ->
         activeGroup = group
@@ -393,8 +559,10 @@ fun AdminScreen(
             loading = loading,
             generating = generating,
             onJumpToGroup = jumpToGroup,
-            onGenerate = onGenerate,
+            onGenerate = runGenerate,
             onBack = onBack,
+            undoEnabled = pendingUndo != null,
+            onUndo = undoRemovedFeed,
         )
     } else {
         emptyList()
@@ -405,8 +573,18 @@ fun AdminScreen(
             generating = generating,
             onJumpToGroup = jumpToGroup,
             onOpenInterests = onOpenInterests,
-            onGenerate = onGenerate,
+            onGenerate = runGenerate,
             onBack = onBack,
+            feedUrls = feedUrls,
+            failedPendingIndex = failedPendingIndex,
+            onOpenFeed = { index ->
+                feedTracker.expandedIndex = index
+                jumpToGroup(AdminGroup.Sources)
+            },
+            onAddFeedUrl = { url ->
+                jumpToGroup(AdminGroup.Sources)
+                performAddFeed(url)
+            },
         )
     } else {
         CommandSource.None
@@ -436,7 +614,7 @@ fun AdminScreen(
                 primary = {
                     PrimaryButton(
                         text = GENERATE_LABEL,
-                        onClick = onGenerate,
+                        onClick = runGenerate,
                         icon = MatutineIcons.Refresh,
                         enabled = !loading,
                         busy = generating,
@@ -489,11 +667,59 @@ fun AdminScreen(
             AdminForm(
                 loading = loading,
                 feedUrls = feedUrls,
-                onFeedUrlChange = onFeedUrlChange,
+                visibleFeedIndices = visibleFeedIndices,
+                expandedFeedIndex = feedTracker.expandedIndex,
+                onToggleFeedExpand = { index ->
+                    feedTracker.expandedIndex = if (feedTracker.expandedIndex == index) null else index
+                },
+                onFeedUrlChange = { index, value ->
+                    feedTracker.clearAddTracking(
+                        feedUrls = feedUrls,
+                        feedError = feedError,
+                        nextAction = AdminFeedAction.Edit(index),
+                        onFeedUrlChange = onFeedUrlChange,
+                    )
+                    onFeedUrlChange(index, value)
+                },
                 feedError = feedError,
-                onSaveFeed = onSaveFeed,
-                onAddFeed = onAddFeed,
-                onRemoveFeed = onRemoveFeed,
+                editErrorIndex = (feedTracker.lastAction as? AdminFeedAction.Edit)?.index?.takeIf { !feedError.isNullOrBlank() },
+                addFeedError = feedError.takeIf { feedTracker.lastAction !is AdminFeedAction.Edit && !it.isNullOrBlank() },
+                onSaveFeedRow = { index ->
+                    feedTracker.clearAddTracking(
+                        feedUrls = feedUrls,
+                        feedError = feedError,
+                        nextAction = AdminFeedAction.Edit(index),
+                        onFeedUrlChange = onFeedUrlChange,
+                    )
+                    if (feedUrls.getOrNull(index).isNullOrBlank()) {
+                        feedTracker.expandedIndex = null
+                    }
+                    onSaveFeed()
+                },
+                onAddFeedUrl = { entry ->
+                    performAddFeed(entry)
+                    true
+                },
+                onRemoveFeedRow = { index, url ->
+                    feedTracker.clearAddTracking(
+                        feedUrls = feedUrls,
+                        feedError = feedError,
+                        nextAction = null,
+                        onFeedUrlChange = onFeedUrlChange,
+                    )
+                    val name = adminFeedDisplayName(url)
+                    feedTracker.expandedIndex = null
+                    undoCounter += 1
+                    pendingUndo = RemovedFeedUndo(
+                        url = url,
+                        name = name,
+                        eventId = undoCounter,
+                    )
+                    onRemoveFeed(index)
+                },
+                pendingUndo = pendingUndo,
+                onUndoFeedRemoval = undoRemovedFeed,
+                onExpireFeedUndo = { pendingUndo = null },
                 calendarUrl = calendarUrl,
                 onCalendarUrlChange = onCalendarUrlChange,
                 calendarError = calendarError,
@@ -665,11 +891,19 @@ private fun AdminGroupIndexRow(
 private fun AdminForm(
     loading: Boolean,
     feedUrls: List<String>,
+    visibleFeedIndices: List<Int>,
+    expandedFeedIndex: Int?,
+    onToggleFeedExpand: (Int) -> Unit,
     onFeedUrlChange: (Int, String) -> Unit,
     feedError: String?,
-    onSaveFeed: () -> Unit,
-    onAddFeed: () -> Unit,
-    onRemoveFeed: (Int) -> Unit,
+    editErrorIndex: Int?,
+    addFeedError: String?,
+    onSaveFeedRow: (Int) -> Unit,
+    onAddFeedUrl: (String) -> Boolean,
+    onRemoveFeedRow: (Int, String) -> Unit,
+    pendingUndo: RemovedFeedUndo?,
+    onUndoFeedRemoval: () -> Unit,
+    onExpireFeedUndo: () -> Unit,
     calendarUrl: String,
     onCalendarUrlChange: (String) -> Unit,
     calendarError: String?,
@@ -724,11 +958,19 @@ private fun AdminForm(
             } else {
                 AdminFeedFields(
                     feedUrls = feedUrls,
+                    visibleFeedIndices = visibleFeedIndices,
+                    expandedFeedIndex = expandedFeedIndex,
+                    onToggleExpand = onToggleFeedExpand,
                     onFeedUrlChange = onFeedUrlChange,
                     feedError = feedError,
-                    onSaveFeed = onSaveFeed,
-                    onAddFeed = onAddFeed,
-                    onRemoveFeed = onRemoveFeed,
+                    editErrorIndex = editErrorIndex,
+                    addFeedError = addFeedError,
+                    onSaveRow = onSaveFeedRow,
+                    onAddFeedUrl = onAddFeedUrl,
+                    onRemoveRow = onRemoveFeedRow,
+                    pendingUndo = pendingUndo,
+                    onUndo = onUndoFeedRemoval,
+                    onUndoExpire = onExpireFeedUndo,
                 )
             }
             SubHeader(CALENDARS_LABEL)
@@ -959,22 +1201,93 @@ private fun AdminGroupBlock(
     }
 }
 
+internal sealed interface AdminFeedAction {
+    data object Add : AdminFeedAction
+    data class Edit(val index: Int) : AdminFeedAction
+}
+
+internal class AdminFeedUiTracker {
+    var expandedIndex: Int? by mutableStateOf(null)
+    var lastAction: AdminFeedAction? by mutableStateOf(null)
+    var pendingAddIndex: Int? by mutableStateOf(null)
+    var pendingAddUrl: String? by mutableStateOf(null)
+    var latchedFailedPendingIndex: Int? by mutableStateOf(null)
+
+    fun failedPendingIndex(feedUrls: List<String>, feedError: String?): Int? {
+        val candidate = latchedFailedPendingIndex ?: pendingAddIndex?.takeIf { index ->
+            lastAction == AdminFeedAction.Add && !feedError.isNullOrBlank()
+        }
+        return candidate?.takeIf { index ->
+            index in feedUrls.indices && feedUrls[index] == pendingAddUrl
+        }
+    }
+
+    fun sync(feedUrls: List<String>, feedError: String?) {
+        val pendingIndex = pendingAddIndex
+        if (pendingIndex != null) {
+            if (lastAction == AdminFeedAction.Add && !feedError.isNullOrBlank()) {
+                if (pendingIndex in feedUrls.indices && feedUrls[pendingIndex] == pendingAddUrl) {
+                    latchedFailedPendingIndex = pendingIndex
+                }
+            } else if (latchedFailedPendingIndex == null && feedError.isNullOrBlank()) {
+                if (feedUrls.getOrNull(pendingIndex) != pendingAddUrl) {
+                    pendingAddIndex = null
+                    pendingAddUrl = null
+                    if (lastAction == AdminFeedAction.Add) lastAction = null
+                }
+            }
+        }
+        val failedIndex = failedPendingIndex(feedUrls, feedError)
+        val visible = adminVisibleFeedIndices(feedUrls, failedIndex, expandedIndex)
+        if (expandedIndex != null && expandedIndex !in visible) {
+            expandedIndex = null
+        }
+    }
+
+    fun clearAddTracking(
+        feedUrls: List<String>,
+        feedError: String?,
+        nextAction: AdminFeedAction?,
+        onFeedUrlChange: (Int, String) -> Unit,
+    ) {
+        val failedIndex = failedPendingIndex(feedUrls, feedError)
+        if (failedIndex != null) {
+            onFeedUrlChange(failedIndex, "")
+        }
+        latchedFailedPendingIndex = null
+        pendingAddIndex = null
+        pendingAddUrl = null
+        lastAction = nextAction
+    }
+}
+
+private data class RemovedFeedUndo(
+    val url: String,
+    val name: String,
+    val eventId: Int,
+)
+
 @Composable
 private fun AdminFeedFields(
     feedUrls: List<String>,
+    visibleFeedIndices: List<Int>,
+    expandedFeedIndex: Int?,
+    onToggleExpand: (Int) -> Unit,
     onFeedUrlChange: (Int, String) -> Unit,
     feedError: String?,
-    onSaveFeed: () -> Unit,
-    onAddFeed: () -> Unit,
-    onRemoveFeed: (Int) -> Unit,
+    editErrorIndex: Int?,
+    addFeedError: String?,
+    onSaveRow: (Int) -> Unit,
+    onAddFeedUrl: (String) -> Boolean,
+    onRemoveRow: (Int, String) -> Unit,
+    pendingUndo: RemovedFeedUndo?,
+    onUndo: () -> Unit,
+    onUndoExpire: () -> Unit,
 ) {
     val colors = MatutineTheme.colors
     val type = MatutineTheme.type
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(Space.s3),
-    ) {
-        if (feedUrls.isEmpty()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (visibleFeedIndices.isEmpty()) {
             DataCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = NO_FEEDS_YET,
@@ -983,57 +1296,60 @@ private fun AdminFeedFields(
                 )
             }
         } else {
-            Text(
-                text = FEED_LABEL,
-                style = type.meta,
-                color = colors.ink,
-                modifier = Modifier.clearAndSetSemantics {},
-            )
-            feedUrls.forEachIndexed { index, url ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AppTextField(
-                        value = url,
-                        onValueChange = { onFeedUrlChange(index, it) },
-                        label = if (feedUrls.size == 1) FEED_LABEL else "$FEED_LABEL ${index + 1}",
-                        showLabel = false,
-                        placeholder = FEED_PLACEHOLDER,
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                        onDone = onSaveFeed,
-                        modifier = Modifier.weight(1f).reportsTextFocusWithin(),
+            visibleFeedIndices.forEachIndexed { displayIndex, index ->
+                if (displayIndex > 0) Hairline()
+                val url = feedUrls[index]
+                val host = adminFeedDisplayName(url)
+                val rowError = feedError.takeIf { editErrorIndex == index && !it.isNullOrBlank() }
+                key(index) {
+                    SourceRow(
+                        name = host,
+                        meta = rowError ?: url,
+                        monogram = { Monogram(text = host) },
+                        expanded = expandedFeedIndex == index,
+                        onToggle = { onToggleExpand(index) },
+                        error = rowError != null,
+                        panel = {
+                            AppTextField(
+                                value = url,
+                                onValueChange = { onFeedUrlChange(index, it) },
+                                label = ADDRESS_LABEL,
+                                error = rowError,
+                                placeholder = FEED_PLACEHOLDER,
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done,
+                                onDone = { onSaveRow(index) },
+                                modifier = Modifier.reportsTextFocusWithin(),
+                            )
+                            SecondaryButton(
+                                text = REMOVE_LABEL,
+                                onClick = { onRemoveRow(index, url) },
+                                icon = MatutineIcons.Trash,
+                            )
+                        },
                     )
-                    SecondaryButton(
-                        text = REMOVE_LABEL,
-                        onClick = { onRemoveFeed(index) },
-                        icon = MatutineIcons.Trash,
-                    )
-                }
-            }
-            if (!feedError.isNullOrBlank()) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
-                    modifier = Modifier.semantics(mergeDescendants = true) {
-                        liveRegion = LiveRegionMode.Polite
-                    },
-                ) {
-                    Icon(
-                        imageVector = MatutineIcons.Alert,
-                        contentDescription = null,
-                        tint = colors.sig,
-                        modifier = Modifier.padding(top = Space.s1 / 2).size(Space.s4),
-                    )
-                    Text(text = feedError, style = type.meta, color = colors.sig)
                 }
             }
         }
-        SecondaryButton(
-            text = ADD_ANOTHER_LABEL,
-            onClick = onAddFeed,
-            icon = MatutineIcons.Plus,
+        if (pendingUndo != null) {
+            Spacer(Modifier.height(Space.s3))
+            key(pendingUndo.eventId) {
+                UndoNotice(
+                    message = adminFeedUndoMessage(pendingUndo.name),
+                    onUndo = onUndo,
+                    onExpire = onUndoExpire,
+                )
+            }
+        }
+        Spacer(Modifier.height(Space.s4))
+        AddField(
+            label = ADD_A_FEED_LABEL,
+            addContentDescription = ADD_A_FEED_LABEL,
+            onAdd = onAddFeedUrl,
+            placeholder = FEED_PLACEHOLDER,
+            error = addFeedError,
+            keyboardType = KeyboardType.Uri,
+            modifier = Modifier.reportsTextFocusWithin(),
         )
     }
 }
