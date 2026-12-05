@@ -5,12 +5,6 @@ import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.theme.Space
 import hu.toliver.matutine.ui.theme.WidthClass
 
-/** Breakpoint from UX-DR17 / Story 1.3. Kept for callers of [usesWideEditionLayout]; the width class now decides. */
-val EditionWideLayoutMinWidth: Dp = 960.dp
-
-/** Right rail width for calendar and tasks on a wide desktop layout. Kept; see [editionRailWidth]. */
-val EditionRailWidth: Dp = 280.dp
-
 /** The rail is 300dp for windows from 840dp and 340dp from 1180dp (spec section 4.1, width rules at Expanded). */
 fun editionRailWidth(wideWindow: Boolean): Dp = if (wideWindow) 340.dp else 300.dp
 
@@ -39,23 +33,6 @@ fun editionStoriesInTwoColumns(wideWindow: Boolean, mainColumnWidth: Dp): Boolea
  * wide body are drawn at Expanded, one column below it.
  */
 fun editionUsesWideLayout(widthClass: WidthClass): Boolean = widthClass == WidthClass.Expanded
-
-/** Old rule: wide from 960dp unless forced to one column. Nothing draws with it now. */
-fun usesWideEditionLayout(contentWidth: Dp, forceSingleColumn: Boolean): Boolean =
-    !forceSingleColumn && contentWidth >= EditionWideLayoutMinWidth
-
-/**
- * Resolves a stored layout id. There is one layout today, so every id resolves the same way. It is
- * no longer what picks columns (the width class does, D3); it only reports the platform's old
- * single-column flag and is kept so a second layout can branch on the id later.
- */
-fun editionForceSingleColumnForLayout(layoutId: String): Boolean {
-    val resolved = layoutId.trim().lowercase()
-    return when (resolved) {
-        DEFAULT_EDITION_LAYOUT -> editionForceSingleColumn()
-        else -> editionForceSingleColumn()
-    }
-}
 
 /** Split ranked stories for a two-column broadsheet: read down the left column, then the right. */
 fun storiesForTwoColumns(stories: List<EditionStory>): Pair<List<EditionStory>, List<EditionStory>> {

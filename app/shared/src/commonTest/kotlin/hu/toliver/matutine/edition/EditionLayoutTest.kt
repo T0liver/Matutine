@@ -36,14 +36,6 @@ class EditionLayoutTest {
     }
 
     @Test
-    fun wideLayoutRequiresDesktopWidthAndNotForcedSingleColumn() {
-        assertTrue(usesWideEditionLayout(960.dp, forceSingleColumn = false))
-        assertTrue(usesWideEditionLayout(1200.dp, forceSingleColumn = false))
-        assertFalse(usesWideEditionLayout(959.dp, forceSingleColumn = false))
-        assertFalse(usesWideEditionLayout(1200.dp, forceSingleColumn = true))
-    }
-
-    @Test
     fun twoColumnSplitPreservesRankOrderDownLeftThenRight() {
         val stories = listOf(
             story("a"),

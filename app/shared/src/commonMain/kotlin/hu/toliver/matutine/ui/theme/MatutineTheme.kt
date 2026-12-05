@@ -13,19 +13,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import hu.toliver.matutine.edition.EDITION_THEME_DARK
 import hu.toliver.matutine.edition.EDITION_THEME_LIGHT
 import hu.toliver.matutine.edition.EDITION_THEME_SYSTEM
-import hu.toliver.matutine.theme.LocalMatutineEditionColors
-import hu.toliver.matutine.theme.LocalMatutineEditionTypography
-import hu.toliver.matutine.theme.rememberFrostEditionTypography
-import hu.toliver.matutine.theme.toEditionColors
-
 /*
  * The theme of the First Light design (DESIGN.md; spec section 3.1). One call provides the
  * colours, the type scale, the width class, the input kind, reduced motion, the Material 3
  * colour scheme, typography and shapes, and the surfaces nobody draws (text selection, the
  * content colour, the Android ripple and the Desktop scrollbar).
- *
- * Until Story 8.1 it also fills the old edition colours and edition typography from the
- * Frost palette, so screens that are not rebuilt yet render in Frost at once.
  */
 
 /** Which palette the reader wants: follow the system, or Light, or Dark. */
@@ -91,9 +83,6 @@ fun MatutineTheme(
     val selectionColors = remember(colors) {
         TextSelectionColors(handleColor = colors.sig, backgroundColor = colors.sel)
     }
-    val editionColors = remember(colors) { colors.toEditionColors() }
-    val editionTypography = rememberFrostEditionTypography(editionColors)
-
     MaterialTheme(
         colorScheme = colorScheme,
         shapes = MatutineShapes.material,
@@ -107,8 +96,6 @@ fun MatutineTheme(
             LocalReducedMotion provides reducedMotion,
             LocalTextSelectionColors provides selectionColors,
             LocalContentColor provides colors.ink,
-            LocalMatutineEditionColors provides editionColors,
-            LocalMatutineEditionTypography provides editionTypography,
         ) {
             ProvidePlatformChrome(content)
         }

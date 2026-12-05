@@ -96,13 +96,13 @@ class ContrastTest {
 
     @Test
     fun contrastRatioFollowsTheWcagFormula() {
-        val black = Color(0xFF000000)
-        val white = Color(0xFFFFFFFF)
+        val black = Color.Black
+        val white = Color.White
         assertEquals(21.0, contrastRatio(black, white), absoluteTolerance = 1e-9)
         assertEquals(21.0, contrastRatio(white, black), absoluteTolerance = 1e-9)
         assertEquals(1.0, contrastRatio(white, white), absoluteTolerance = 1e-9)
         // #777777 on white is the well-known 4.48:1 pair.
-        assertEquals(4.48, contrastRatio(Color(0xFF777777), white), absoluteTolerance = 0.006)
+        assertEquals(4.48, contrastRatio(Color(119, 119, 119), white), absoluteTolerance = 0.006)
     }
 
     @Test
@@ -192,7 +192,7 @@ class ContrastTest {
     @Test
     fun surfaceRampIsMonotonicInBothThemes() {
         fun luminanceOrder(steps: List<Color>): List<Double> =
-            steps.map { contrastRatio(it, Color(0xFF000000)) }
+            steps.map { contrastRatio(it, Color.Black) }
 
         // Light runs from the lightest to the darkest step, dark from the darkest to the lightest.
         val light = FrostLight.toColorScheme()

@@ -51,9 +51,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import hu.toliver.matutine.browser.openUrl
-import hu.toliver.matutine.theme.EditionThemeColors
-import hu.toliver.matutine.theme.LocalMatutineEditionTypography
-import hu.toliver.matutine.theme.MatutineEditionTypography
 import hu.toliver.matutine.ui.components.AddField
 import hu.toliver.matutine.ui.components.CheckRow
 import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
@@ -141,11 +138,6 @@ fun EditionScreen(
     onOpenSources: () -> Unit = onOpenSettings,
     modifier: Modifier = Modifier,
 ) {
-    val typography = LocalMatutineEditionTypography.current
-    // The width class, not the platform, decides the layout (D3). The layout id has no second
-    // layout yet, so it only has to keep resolving.
-    editionForceSingleColumnForLayout(editionLayoutId)
-
     val ready = state as? EditionUiState.Ready
     val actions = EditionBarActions(
         onSettings = if (readOnly) null else onOpenSettings,
@@ -275,7 +267,6 @@ fun EditionScreen(
                 readOnly = readOnly,
                 tasksReadOnly = tasksReadOnly,
                 lightEdit = lightEdit,
-                typography = typography,
                 cursor = cursor.takeIf { cursorEnabled },
                 addTaskFocus = addTaskFocus,
             )
@@ -503,7 +494,6 @@ private fun ShellScope.EditionContent(
     readOnly: Boolean,
     tasksReadOnly: Boolean,
     lightEdit: LightEditHooks?,
-    typography: MatutineEditionTypography,
     cursor: StoryCursor?,
     addTaskFocus: FocusRequester,
 ) {
