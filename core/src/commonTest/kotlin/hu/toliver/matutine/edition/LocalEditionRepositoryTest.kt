@@ -1819,6 +1819,186 @@ class LocalEditionRepositoryTest {
             kotlin.io.encoding.Base64.decode(header.removePrefix("Basic ")).decodeToString(),
         )
     }
+
+    @Test
+    fun saveFeedUrls_keepsNameWeightAndSwitchForAddressesThatRemain() = runTest {
+        val store = FakeStore(
+            sourceList = SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/rss.xml", "https://example.com/atom.xml"),
+                feedEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/rss.xml",
+                        name = "Wire",
+                        weight = SourceWeight.Less,
+                        on = false,
+                    ),
+                    SourceEntry(
+                        address = "https://example.com/atom.xml",
+                        name = "Atom",
+                        weight = SourceWeight.More,
+                        on = true,
+                    ),
+                ),
+                calendars = listOf("https://example.com/cal.ics"),
+                calendarEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/cal.ics",
+                        name = "Desk",
+                        weight = SourceWeight.Less,
+                        on = true,
+                    ),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(store, today = { sampleDay }, readFeed = { PERSONAL_RSS })
+
+        repo.saveFeedUrls(
+            listOf(
+                "https://example.com/atom.xml",
+                "https://example.com/rss.xml",
+                "https://example.com/new.xml",
+            ),
+        ).getOrThrow()
+
+        val saved = requireNotNull(store.readSourceList())
+        assertEquals(
+            listOf(
+                "https://example.com/atom.xml",
+                "https://example.com/rss.xml",
+                "https://example.com/new.xml",
+            ),
+            saved.feeds,
+        )
+        assertEquals(saved.feeds, repo.savedFeedUrls())
+        assertEquals(
+            listOf(
+                SourceEntry("https://example.com/atom.xml", name = "Atom", weight = SourceWeight.More, on = true),
+                SourceEntry("https://example.com/rss.xml", name = "Wire", weight = SourceWeight.Less, on = false),
+                SourceEntry("https://example.com/new.xml"),
+            ),
+            saved.feedEntries,
+        )
+        assertEquals(saved.feedEntries, repo.savedFeedEntries())
+        assertEquals(listOf("https://example.com/cal.ics"), saved.calendars)
+        assertEquals(listOf("Desk"), saved.calendarEntries.map { it.name })
+        assertEquals(3, saved.revision)
+    }
+
+    @Test
+    fun saveCalendarUrls_keepsEntryFieldsAndFeedEntries() = runTest {
+        val store = FakeStore(
+            sourceList = SourceList(
+                id = "sources",
+                revision = 1,
+                feeds = listOf("https://example.com/rss.xml"),
+                feedEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/rss.xml",
+                        name = "Wire",
+                        weight = SourceWeight.More,
+                        on = false,
+                    ),
+                ),
+                calendars = listOf("https://example.com/old.ics"),
+                calendarEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/old.ics",
+                        name = "Old",
+                        weight = SourceWeight.Less,
+                        on = false,
+                    ),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(store, today = { sampleDay }, readFeed = { TODAY_ICS })
+
+        repo.saveCalendarUrls(listOf("https://example.com/old.ics")).getOrThrow()
+        assertEquals(1, store.readSourceList()?.revision)
+        assertEquals("Old", repo.savedCalendarEntries().single().name)
+
+        repo.saveCalendarUrls(emptyList()).getOrThrow()
+
+        val saved = requireNotNull(store.readSourceList())
+        assertEquals(emptyList(), saved.calendars)
+        assertEquals(emptyList(), repo.savedCalendarUrls())
+        assertEquals(emptyList(), saved.calendarEntries)
+        assertEquals("Wire", saved.feedEntries.single().name)
+        assertEquals(SourceWeight.More, saved.feedEntries.single().weight)
+        assertFalse(saved.feedEntries.single().on)
+        assertEquals(listOf("https://example.com/rss.xml"), repo.savedFeedUrls())
+    }
+
+    @Test
+    fun saveFeedUrls_writesALegacyStringListAsEntries() = runTest {
+        val decoded = decodeSourceList(
+            """{"id":"sources","revision":1,"feeds":["https://example.com/rss.xml"],"calendars":["https://example.com/cal.ics"]}""",
+        )
+        val store = FakeStore(sourceList = decoded)
+        val repo = LocalEditionRepository(store, today = { sampleDay }, readFeed = { PERSONAL_RSS })
+
+        repo.saveFeedUrls(
+            listOf("https://example.com/rss.xml", "https://example.com/atom.xml"),
+        ).getOrThrow()
+
+        val again = decodeSourceList(encodeSourceList(requireNotNull(store.readSourceList())))
+        assertEquals(
+            listOf(
+                SourceEntry("https://example.com/rss.xml"),
+                SourceEntry("https://example.com/atom.xml"),
+            ),
+            again.feedEntries,
+        )
+        assertEquals(listOf("https://example.com/cal.ics"), again.calendars)
+        assertEquals(SourceEntry("https://example.com/cal.ics"), again.calendarEntries.single())
+        assertEquals(again.feeds, repo.savedFeedUrls())
+    }
+
+    @Test
+    fun clearCalDavAccount_whenAbsentDoesNotWrite() = runTest {
+        val store = FakeStore()
+        val repo = LocalEditionRepository(store, today = { sampleDay })
+
+        repo.clearCalDavAccount().getOrThrow()
+
+        assertNull(store.readCalDavAccount())
+        assertNull(repo.savedCalDavAccount())
+    }
+
+    @Test
+    fun clearCalDavAccount_dropsTheAccountSoGenerateDoesNotReadIt() = runTest {
+        val store = FakeStore(
+            sourceList = SourceList(feeds = listOf("https://example.com/rss.xml")),
+            calDavAccount = CalDavAccount(
+                url = "https://calendar.example/dav/personal/",
+                username = "o",
+                password = "local-secret",
+            ),
+        )
+        var calDavReads = 0
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { PERSONAL_RSS },
+            readCalDav = {
+                calDavReads += 1
+                error("must not call")
+            },
+        )
+
+        assertEquals("https://calendar.example/dav/personal/", repo.savedCalDavAccount()?.url)
+        repo.clearCalDavAccount().getOrThrow()
+
+        assertNull(repo.savedCalDavAccount())
+        val stored = requireNotNull(store.readCalDavAccount())
+        assertEquals("", stored.password)
+        assertFalse(stored.isStoredAccount())
+        val edition = repo.generateToday().getOrThrow()
+        assertEquals(0, calDavReads)
+        assertFalse(edition.sourceNotes.contains(CALDAV_DIDNT_LOAD))
+        assertEquals(listOf("https://example.com/rss.xml"), repo.savedFeedUrls())
+    }
 }
 
 private class SourceProbe {

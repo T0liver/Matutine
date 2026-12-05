@@ -29,6 +29,14 @@ interface EditionStore {
 
     fun writeCalDavAccount(account: CalDavAccount)
 
+    /**
+     * Clears the CalDAV account. Stores that do not delete the file yet persist a blank
+     * account; [CalDavAccount.isStoredAccount] treats that document as absent.
+     */
+    fun clearCalDavAccount() {
+        writeCalDavAccount(CalDavAccount(url = "", username = "", password = ""))
+    }
+
     /** Null when the process document is absent. */
     fun readProcessConfig(): ServerProcessConfig?
 
@@ -77,7 +85,13 @@ class LocalEditionRepository(
 
     override fun savedFeedUrls(): List<String> = store.readSourceList()?.feeds.orEmpty()
 
+    override fun savedFeedEntries(): List<SourceEntry> =
+        store.readSourceList()?.resolvedFeedEntries().orEmpty()
+
     override fun savedCalendarUrls(): List<String> = store.readSourceList()?.calendars.orEmpty()
+
+    override fun savedCalendarEntries(): List<SourceEntry> =
+        store.readSourceList()?.resolvedCalendarEntries().orEmpty()
 
     override fun savedTopics(): List<String> = store.readSettings()?.topics.orEmpty()
 
@@ -171,11 +185,11 @@ class LocalEditionRepository(
         }
         val current = store.readSourceList() ?: SourceList()
         if (current.feeds == listOf(trimmed)) return@runCatching
+        val next = current.withFeedAddresses(listOf(trimmed))
         store.writeSourceList(
-            current.copy(
-                id = current.id.ifBlank { "sources" },
-                revision = current.revision + 1,
-                feeds = listOf(trimmed),
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
             ),
         )
     }
@@ -211,11 +225,11 @@ class LocalEditionRepository(
             return@runCatching
         }
         val base = latest ?: SourceList()
+        val next = base.withFeedAddresses(trimmed)
         store.writeSourceList(
-            base.copy(
-                id = base.id.ifBlank { "sources" },
-                revision = base.revision + 1,
-                feeds = trimmed,
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
             ),
         )
     }
@@ -232,12 +246,11 @@ class LocalEditionRepository(
         if (!document.contains("BEGIN:VCALENDAR", ignoreCase = true)) error(CALENDAR_LINK_DIDNT_OPEN)
         val current = store.readSourceList() ?: SourceList()
         if (current.calendars == listOf(trimmed)) return@runCatching
+        val next = current.withCalendarAddresses(listOf(trimmed))
         store.writeSourceList(
-            current.copy(
-                id = current.id.ifBlank { "sources" },
-                revision = current.revision + 1,
-                feeds = current.feeds,
-                calendars = listOf(trimmed),
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
             ),
         )
     }
@@ -274,11 +287,11 @@ class LocalEditionRepository(
             return@runCatching
         }
         val base = latest ?: SourceList()
+        val next = base.withCalendarAddresses(trimmed)
         store.writeSourceList(
-            base.copy(
-                id = base.id.ifBlank { "sources" },
-                revision = base.revision + 1,
-                calendars = trimmed,
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
             ),
         )
     }
@@ -451,7 +464,12 @@ class LocalEditionRepository(
     }
 
     override fun savedCalDavAccount(): CalDavAccount? =
-        store.readCalDavAccount()?.copy(password = "")
+        store.readCalDavAccount()?.takeIf { it.isStoredAccount() }?.copy(password = "")
+
+    override suspend fun clearCalDavAccount(): Result<Unit> = runCatching {
+        if (store.readCalDavAccount()?.isStoredAccount() != true) return@runCatching
+        store.clearCalDavAccount()
+    }
 
     override suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit> = runCatching {
         val trimmedUrl = url.trim()
@@ -471,8 +489,9 @@ class LocalEditionRepository(
 
     private suspend fun readCalDavOccurrences(): CalDavRead {
         return try {
-            val account = store.readCalDavAccount() ?: return CalDavRead(emptyList(), emptyList())
-            if (account.url.isBlank() || account.username.isBlank() || account.password.isBlank()) {
+            val account = store.readCalDavAccount()?.takeIf { it.isStoredAccount() }
+                ?: return CalDavRead(emptyList(), emptyList())
+            if (account.password.isBlank()) {
                 return CalDavRead(emptyList(), listOf(CALDAV_DIDNT_LOAD))
             }
             CalDavRead(
@@ -538,7 +557,10 @@ interface EditionRepository {
     suspend fun saveCalendarUrl(url: String): Result<Unit>
     suspend fun saveCalendarUrls(urls: List<String>): Result<Unit>
     fun savedCalDavAccount(): CalDavAccount?
+    fun savedFeedEntries(): List<SourceEntry> = savedFeedUrls().map { address -> SourceEntry(address = address) }
+    fun savedCalendarEntries(): List<SourceEntry> = savedCalendarUrls().map { address -> SourceEntry(address = address) }
     suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit>
+    suspend fun clearCalDavAccount(): Result<Unit> = Result.success(Unit)
     fun savedTopics(): List<String>
     fun saveTopics(topics: List<String>)
     fun savedDayLines(): List<String> = emptyList()

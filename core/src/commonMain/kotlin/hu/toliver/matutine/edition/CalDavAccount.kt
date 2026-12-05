@@ -17,6 +17,9 @@ fun decodeCalDavAccount(json: String): CalDavAccount =
 fun encodeCalDavAccount(account: CalDavAccount): String =
     editionJson.encodeToString(CalDavAccount.serializer(), account)
 
+/** A blank URL or username is the cleared account, so a Sources row can offer Remove. */
+fun CalDavAccount.isStoredAccount(): Boolean = url.isNotBlank() && username.isNotBlank()
+
 fun calDavReportDocument(): String = """
 <?xml version="1.0" encoding="utf-8" ?>
 <C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">

@@ -58,11 +58,15 @@ class RemoteEditionRepository(
 
     override fun savedFeedUrls(): List<String> = local.savedFeedUrls()
 
+    override fun savedFeedEntries(): List<SourceEntry> = local.savedFeedEntries()
+
     override suspend fun saveFeedUrl(url: String): Result<Unit> = local.saveFeedUrl(url)
 
     override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> = local.saveFeedUrls(urls)
 
     override fun savedCalendarUrls(): List<String> = local.savedCalendarUrls()
+
+    override fun savedCalendarEntries(): List<SourceEntry> = local.savedCalendarEntries()
 
     override suspend fun saveCalendarUrl(url: String): Result<Unit> = local.saveCalendarUrl(url)
 
@@ -72,6 +76,8 @@ class RemoteEditionRepository(
 
     override suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit> =
         local.saveCalDavAccount(url, username, password)
+
+    override suspend fun clearCalDavAccount(): Result<Unit> = local.clearCalDavAccount()
 
     override fun savedTopics(): List<String> = local.savedTopics()
 

@@ -182,6 +182,8 @@ class RemoteEditionRepositoryTest {
         assertEquals(Result.success(Unit), savedFeed)
         assertEquals(Result.success(Unit), savedFeeds)
         assertEquals(Result.success(Unit), savedCalendars)
+        assertEquals(Result.success(Unit), repo.clearCalDavAccount())
+        assertEquals(1, local.calDavClears)
         assertEquals(emptyList(), transport.calls)
         assertTrue(repo.updateMorningEdition(serverEdition).isFailure)
         assertEquals(emptyList(), transport.calls)
@@ -328,6 +330,7 @@ private class LocalFake : EditionRepository {
     var notificationTimeWrites = 0
     var topicWrites = 0
     var geminiWrites = 0
+    var calDavClears = 0
 
     override suspend fun loadCurrentMorningEdition(): Result<Edition> =
         Result.failure(IllegalStateException("local load is not used"))
@@ -353,6 +356,10 @@ private class LocalFake : EditionRepository {
     override fun savedCalDavAccount(): CalDavAccount? = null
     override suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit> =
         Result.success(Unit)
+    override suspend fun clearCalDavAccount(): Result<Unit> {
+        calDavClears += 1
+        return Result.success(Unit)
+    }
     override fun savedTopics(): List<String> = emptyList()
     override fun saveTopics(topics: List<String>) {
         topicWrites += 1
