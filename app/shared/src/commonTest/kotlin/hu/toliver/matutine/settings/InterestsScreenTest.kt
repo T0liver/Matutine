@@ -1,7 +1,9 @@
 package hu.toliver.matutine.settings
 
 import androidx.compose.ui.input.key.Key
+import hu.toliver.matutine.edition.EditionStory
 import hu.toliver.matutine.edition.EditionTranscript
+import hu.toliver.matutine.edition.StoryRank
 import hu.toliver.matutine.edition.topicsFromInterests
 import hu.toliver.matutine.ui.components.shell.KeyPress
 import hu.toliver.matutine.ui.components.shell.commandRowsFor
@@ -297,5 +299,90 @@ class InterestsScreenTest {
             secondBackResult = controller.flushOnBack({ current }) { true }
         }
         assertEquals(true, secondBackResult)
+    }
+
+    @Test
+    fun ctrlEnterKeyBindingGeneratesEvenWhenTextFieldFocused() {
+        var backed = 0
+        var generated = 0
+        val keys = interestsKeyBindings(onBack = { backed += 1 }, onGenerate = { generated += 1 })
+        assertEquals(listOf("Ctrl Enter", "Esc"), keys.map { it.shortcut.label })
+        val ctrlEnter = KeyPress(Key.Enter, character = null, ctrl = true, alt = false, shift = false)
+        resolveKeyBinding(keys, ctrlEnter, textFieldFocused = true)?.run?.invoke()
+        assertEquals(1, generated)
+        assertEquals(0, backed)
+    }
+
+    @Test
+    fun staticCommandsIncludeGenerateFirstWhenProvided() {
+        var generated = 0
+        val source = interestsCommandSource(
+            selected = emptyList(),
+            freeLine = "",
+            onBack = {},
+            onToggleChoice = {},
+            onAddOwnTopic = {},
+            onRemoveOwnTopic = {},
+            themeMode = ThemeMode.Light,
+            onSelectTheme = {},
+            onGenerate = { generated += 1 },
+        )
+        val rows = commandRowsFor(source, "")
+        assertEquals(
+            listOf("Generate today's edition", "Back", "Theme: Dark", "Theme: Follow system"),
+            rows.map { it.label },
+        )
+        assertEquals("Ctrl Enter", rows.first().shortcut?.label)
+        rows.first().run()
+        assertEquals(1, generated)
+    }
+
+    @Test
+    fun previewWithNoTopicsPromptsReaderToPickOne() {
+        val stories = listOf(
+            EditionStory("Central banks pause", "Wire", "Finance update", "", StoryRank.lead),
+        )
+        val preview = buildInterestsPreview(emptyList(), stories)
+        assertFalse(preview.hasTopics)
+        assertNull(preview.lead)
+        assertTrue(preview.then.isEmpty())
+        assertTrue(preview.unmatchedTopics.isEmpty())
+    }
+
+    @Test
+    fun previewWithNoMatchingStoryReportsNoneAndUnmatchedTopics() {
+        val stories = listOf(
+            EditionStory("Harbor ferries resume", "Local", "Morning schedule", "", StoryRank.lead),
+        )
+        val preview = buildInterestsPreview(listOf("Technology", "bike"), stories)
+        assertTrue(preview.hasTopics)
+        assertNull(preview.lead)
+        assertTrue(preview.then.isEmpty())
+        assertEquals(listOf("Technology", "bike"), preview.unmatchedTopics)
+        assertEquals("No story today matches “Technology”, “bike”.", previewUnmatchedText(preview.unmatchedTopics))
+    }
+
+    @Test
+    fun previewOrdersByMostMatchedTopicsThenRankAndCapsThenAtThree() {
+        val stories = listOf(
+            EditionStory("Story 1", "Wire", "Finance news", "", StoryRank.lead),
+            EditionStory("Story 2", "Wire", "Technology update", "", StoryRank.secondary),
+            EditionStory("Story 3", "Wire", "Technology and Finance outlook", "", StoryRank.secondary),
+            EditionStory("Story 4", "Wire", "More technology hiring", "", StoryRank.note),
+            EditionStory("Story 5", "Wire", "Finance rates", "", StoryRank.note),
+            EditionStory("Story 6", "Wire", "Technology hardware", "", StoryRank.note),
+        )
+        val preview = buildInterestsPreview(listOf("Technology", "Finance", "bike"), stories)
+        assertTrue(preview.hasTopics)
+        assertEquals("Story 3", preview.lead?.story?.headline)
+        assertEquals(listOf("Technology", "Finance"), preview.lead?.matches)
+        assertEquals("Matches “Technology”, “Finance”", previewMatchesText(preview.lead!!.matches))
+        assertEquals(
+            listOf("Story 1", "Story 2", "Story 4"),
+            preview.then.map { it.story.headline },
+        )
+        assertEquals(listOf("Matches “Finance”", "Matches “Technology”", "Matches “Technology”"), preview.then.map { previewMatchesText(it.matches) })
+        assertEquals(listOf("bike"), preview.unmatchedTopics)
+        assertEquals("No story today matches “bike”.", previewUnmatchedText(preview.unmatchedTopics))
     }
 }

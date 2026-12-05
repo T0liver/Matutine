@@ -242,6 +242,11 @@ fun MatutineApp(
                     onSaveDraft = { topics -> viewModel.saveTopics(topics) },
                     themeMode = ThemeMode.fromId(viewModel.editionTheme),
                     onSelectTheme = { viewModel.saveEditionTheme(it.id) },
+                    onGenerate = {
+                        viewModel.generate()
+                        screen = MatutineScreen.Edition
+                    },
+                    previewStories = ready?.edition?.stories.orEmpty(),
                 )
                 MatutineScreen.Edition -> EditionScreen(
                     state = viewModel.state,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -39,18 +40,23 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import hu.toliver.matutine.edition.EditionCopy
+import hu.toliver.matutine.edition.EditionStory
 import hu.toliver.matutine.edition.EditionTranscript
+import hu.toliver.matutine.edition.topicMatches
 import hu.toliver.matutine.edition.topicsFromInterests
 import hu.toliver.matutine.ui.components.AddField
 import hu.toliver.matutine.ui.components.AppIconButton
 import hu.toliver.matutine.ui.components.AppTextField
+import hu.toliver.matutine.ui.components.DataCard
 import hu.toliver.matutine.ui.components.EmptyStateInlineIconSize
 import hu.toliver.matutine.ui.components.GroupHeader
+import hu.toliver.matutine.ui.components.Hairline
 import hu.toliver.matutine.ui.components.KeyShortcut
 import hu.toliver.matutine.ui.components.PrimaryButton
 import hu.toliver.matutine.ui.components.RemovableChip
 import hu.toliver.matutine.ui.components.SavedIndicator
 import hu.toliver.matutine.ui.components.SecondaryButton
+import hu.toliver.matutine.ui.components.SubHeader
 import hu.toliver.matutine.ui.components.ToggleChip
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
@@ -64,6 +70,7 @@ import hu.toliver.matutine.ui.components.shell.LocalTextFocus
 import hu.toliver.matutine.ui.components.shell.PlatformBackHandler
 import hu.toliver.matutine.ui.components.shell.commandSourceOf
 import hu.toliver.matutine.ui.components.shell.queryWords
+import hu.toliver.matutine.ui.components.shell.stickyInScroll
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
@@ -113,14 +120,35 @@ private const val DYNAMIC_CHOICE_COMMAND_LIMIT = 3
 private const val THEME_DARK_LABEL = "Theme: Dark"
 private const val THEME_LIGHT_LABEL = "Theme: Light"
 private const val THEME_SYSTEM_LABEL = "Theme: Follow system"
+private const val GENERATE_TODAYS_EDITION = "Generate today's edition"
+
+private const val PREVIEW_HEADING = "With these topics"
+private const val PREVIEW_NO_TOPICS =
+    "Pick a topic to see which of today’s stories the next edition would lead with."
+private const val PREVIEW_NONE_MATCH = "None of today’s stories match these topics."
+private const val PREVIEW_LEAD_LABEL = "The next edition would lead with"
+private const val PREVIEW_THEN_LABEL = "Then"
+private const val PREVIEW_MATCHES_PREFIX = "Matches "
+private const val PREVIEW_NO_STORY_MATCHES_PREFIX = "No story today matches "
+private const val PREVIEW_THEN_LIMIT = 3
 
 /** The form is 640dp wide at Medium and Expanded (8 * 80dp). */
 private val InterestsFormMaxWidth: Dp = Space.s20 * 8
+
+/** The preview side column is 320dp wide at Expanded (4 * 80dp). */
+private val InterestsPreviewWidth: Dp = Space.s20 * 4
+
+/** Form and preview sit 64dp apart at Expanded (spec section 4.3). */
+private val InterestsPreviewGap: Dp = Space.s16
+
+/** The preview column stays 16dp below the bar while the form scrolls. */
+private val InterestsPreviewStickyInset: Dp = Space.s4
 
 /** Day lines save 600ms after typing stops, or immediately on blur / Done (spec section 4.3). */
 internal val DAY_LINE_DEBOUNCE_MILLIS: Long = MatutineMotion.standard.durationMillis * 3L
 
 private val EscapeShortcut = KeyShortcut(key = Key.Escape, label = "Esc")
+private val GenerateShortcut = KeyShortcut(key = Key.Enter, ctrl = true, label = "Ctrl Enter")
 
 internal enum class InterestQuestion { Topics, DayLines }
 
@@ -259,9 +287,61 @@ internal fun dayLineSemanticLabel(index: Int): String = "Day line ${index + 1}"
 
 internal fun removableTopicDescription(topic: String): String = "Remove $topic"
 
-internal fun interestsKeyBindings(onBack: () -> Unit): List<KeyBinding> = listOf(
-    KeyBinding(EscapeShortcut, BACK_LABEL, run = onBack),
+internal data class PreviewStoryMatch(
+    val story: EditionStory,
+    val matches: List<String>,
 )
+
+internal data class InterestsPreview(
+    val hasTopics: Boolean,
+    val lead: PreviewStoryMatch? = null,
+    val then: List<PreviewStoryMatch> = emptyList(),
+    val unmatchedTopics: List<String> = emptyList(),
+)
+
+internal fun buildInterestsPreview(
+    topics: List<String>,
+    stories: List<EditionStory>,
+): InterestsPreview {
+    val activeTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    if (activeTopics.isEmpty()) {
+        return InterestsPreview(hasTopics = false)
+    }
+    val matched = stories.withIndex()
+        .mapNotNull { (index, story) ->
+            val hits = topicMatches(story.headline, story.deck, activeTopics)
+            if (hits.isEmpty()) null else index to PreviewStoryMatch(story, hits)
+        }
+        .sortedWith(
+            compareByDescending<Pair<Int, PreviewStoryMatch>> { it.second.matches.size }
+                .thenBy { it.first },
+        )
+        .map { it.second }
+    val matchedTopics = matched.flatMap { it.matches }.toSet()
+    val unmatched = activeTopics.filterNot { it in matchedTopics }
+    return InterestsPreview(
+        hasTopics = true,
+        lead = matched.firstOrNull(),
+        then = matched.drop(1).take(PREVIEW_THEN_LIMIT),
+        unmatchedTopics = unmatched,
+    )
+}
+
+internal fun previewMatchesText(matches: List<String>): String =
+    PREVIEW_MATCHES_PREFIX + matches.joinToString(", ") { "$OPEN_QUOTE$it$CLOSE_QUOTE" }
+
+internal fun previewUnmatchedText(unmatched: List<String>): String =
+    PREVIEW_NO_STORY_MATCHES_PREFIX + unmatched.joinToString(", ") { "$OPEN_QUOTE$it$CLOSE_QUOTE" } + "."
+
+internal fun interestsKeyBindings(
+    onBack: () -> Unit,
+    onGenerate: (() -> Unit)? = null,
+): List<KeyBinding> = buildList {
+    if (onGenerate != null) {
+        add(KeyBinding(GenerateShortcut, GENERATE_TODAYS_EDITION, run = onGenerate))
+    }
+    add(KeyBinding(EscapeShortcut, BACK_LABEL, run = onBack))
+}
 
 internal fun interestsCommandSource(
     selected: List<String>,
@@ -272,8 +352,21 @@ internal fun interestsCommandSource(
     onRemoveOwnTopic: () -> Unit,
     themeMode: ThemeMode? = null,
     onSelectTheme: ((ThemeMode) -> Unit)? = null,
+    onGenerate: (() -> Unit)? = null,
 ): CommandSource {
     val staticCommands = buildList {
+        if (onGenerate != null) {
+            add(
+                Command(
+                    id = "generate",
+                    label = GENERATE_TODAYS_EDITION,
+                    icon = MatutineIcons.Refresh,
+                    shortcut = GenerateShortcut,
+                    aliases = "new edition",
+                    run = onGenerate,
+                ),
+            )
+        }
         add(Command("back", BACK_LABEL, MatutineIcons.Back, EscapeShortcut, aliases = "return close", run = onBack))
         if (themeMode != null && onSelectTheme != null) {
             listOf(
@@ -342,6 +435,8 @@ fun InterestsScreen(
     onSaveDraft: (suspend (List<String>) -> Boolean)? = null,
     themeMode: ThemeMode? = null,
     onSelectTheme: ((ThemeMode) -> Unit)? = null,
+    onGenerate: (() -> Unit)? = null,
+    previewStories: List<EditionStory> = emptyList(),
 ) {
     val colors = MatutineTheme.colors
     val pointer = LocalInputKind.current == InputKind.Pointer
@@ -383,9 +478,14 @@ fun InterestsScreen(
 
     var dayLineTypingRevision by remember { mutableIntStateOf(0) }
     var pendingFocusDayLineId by remember { mutableStateOf<Int?>(null) }
-    var backFlushInProgress by remember { mutableStateOf(false) }
+    var navigationFlushInProgress by remember { mutableStateOf(false) }
     val dayLineFocusRequesters = remember { mutableStateMapOf<Int, FocusRequester>() }
 
+    val draftTopics = topicsFromInterests(
+        selectedChoices = selected,
+        freeLine = freeLine,
+        dayLines = dayLineEntries.map { it.text },
+    )
     val currentTopics: () -> List<String> = {
         topicsFromInterests(
             selectedChoices = selected,
@@ -396,6 +496,7 @@ fun InterestsScreen(
 
     val currentOnSaveDraft by rememberUpdatedState(onSaveDraft)
     val currentOnBack by rememberUpdatedState(onBack)
+    val currentOnGenerate by rememberUpdatedState(onGenerate)
 
     val requestSave: (InterestQuestion) -> Unit = { question ->
         val saver = currentOnSaveDraft
@@ -406,22 +507,29 @@ fun InterestsScreen(
         }
     }
 
-    val handleBack: () -> Unit = {
+    val flushAndRun: (() -> Unit) -> Unit = { action ->
         val saver = currentOnSaveDraft
         if (draftController.shouldReturnImmediatelyOnBack(hasDraftSaver = saver != null)) {
-            currentOnBack()
-        } else if (!backFlushInProgress && saver != null) {
-            backFlushInProgress = true
+            action()
+        } else if (!navigationFlushInProgress && saver != null) {
+            navigationFlushInProgress = true
             scope.launch {
                 try {
                     if (draftController.flushOnBack(currentTopics, saver)) {
-                        currentOnBack()
+                        action()
                     }
                 } finally {
-                    backFlushInProgress = false
+                    navigationFlushInProgress = false
                 }
             }
         }
+    }
+
+    val handleBack: () -> Unit = { flushAndRun(currentOnBack) }
+    val handleGenerate: (() -> Unit)? = if (onGenerate != null) {
+        { flushAndRun { currentOnGenerate?.invoke() } }
+    } else {
+        null
     }
 
     PlatformBackHandler(enabled = onSaveDraft != null, onBack = handleBack)
@@ -474,7 +582,15 @@ fun InterestsScreen(
         requestSave(InterestQuestion.Topics)
     }
 
-    val keys = if (pointer) interestsKeyBindings(handleBack) else emptyList()
+    val preview = if (previewStories.isNotEmpty()) {
+        remember(draftTopics, previewStories) {
+            buildInterestsPreview(topics = draftTopics, stories = previewStories)
+        }
+    } else {
+        null
+    }
+
+    val keys = if (pointer) interestsKeyBindings(handleBack, handleGenerate) else emptyList()
     val commands = if (pointer) {
         interestsCommandSource(
             selected = selected,
@@ -485,6 +601,7 @@ fun InterestsScreen(
             onRemoveOwnTopic = removeOwnTopic,
             themeMode = themeMode,
             onSelectTheme = onSelectTheme,
+            onGenerate = handleGenerate,
         )
     } else {
         CommandSource.None
@@ -520,8 +637,14 @@ fun InterestsScreen(
                     )
                 },
                 primary = {
-                    if (onSaveDraft == null) {
-                        PrimaryButton(
+                    when {
+                        handleGenerate != null -> PrimaryButton(
+                            text = GENERATE_TODAYS_EDITION,
+                            onClick = handleGenerate,
+                            shortcut = GenerateShortcut.takeIf { pointer },
+                            fillWidth = widthClass == WidthClass.Compact,
+                        )
+                        onSaveDraft == null -> PrimaryButton(
                             text = SAVE_TOPICS,
                             onClick = { onSave(currentTopics()) },
                             fillWidth = widthClass == WidthClass.Compact,
@@ -531,137 +654,251 @@ fun InterestsScreen(
             )
         },
     ) {
+        val formContent: @Composable () -> Unit = {
+            GroupHeader(
+                text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
+                first = true,
+                trailing = {
+                    SavedIndicator(
+                        visible = draftController.showSavedQ1,
+                        eventKey = draftController.savedCountQ1,
+                    )
+                },
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                verticalArrangement = Arrangement.spacedBy(Space.s2),
+            ) {
+                InterestChoices.forEach { choice ->
+                    ToggleChip(
+                        label = choice,
+                        selected = choice in selected,
+                        onToggle = { toggleChoice(choice) },
+                    )
+                }
+                if (freeLine.isNotBlank()) {
+                    RemovableChip(
+                        label = freeLine,
+                        onRemove = removeOwnTopic,
+                        removeContentDescription = removableTopicDescription(freeLine),
+                    )
+                }
+            }
+            Spacer(Modifier.height(Space.s4))
+            AddField(
+                label = ADD_OWN_TOPIC_LABEL,
+                addContentDescription = ADD_OWN_TOPIC_LABEL,
+                onAdd = addOwnTopic,
+                modifier = Modifier.reportsTextFocusWithin(),
+            )
+            draftController.errorQ1?.let { message ->
+                Spacer(Modifier.height(Space.s2))
+                InterestsSaveError(message)
+            }
+
+            GroupHeader(
+                text = EditionCopy.WHAT_SHOULD_THE_PAGE_NOTICE,
+                first = false,
+                trailing = {
+                    SavedIndicator(
+                        visible = draftController.showSavedQ2,
+                        eventKey = draftController.savedCountQ2,
+                    )
+                },
+            )
+            Text(
+                text = DAY_LINES_HELP,
+                style = MatutineTheme.type.ui,
+                color = colors.ink2,
+                modifier = Modifier.readingMeasure(MatutineTheme.type.ui),
+            )
+            Spacer(Modifier.height(Space.s4))
+
+            dayLineEntries.forEachIndexed { index, entry ->
+                if (index > 0) Spacer(Modifier.height(Space.s3))
+                key(entry.id) {
+                    val requester = remember(entry.id) {
+                        dayLineFocusRequesters.getOrPut(entry.id) { FocusRequester() }
+                    }
+                    DisposableEffect(entry.id) {
+                        onDispose {
+                            dayLineFocusRequesters.remove(entry.id)
+                        }
+                    }
+                    DayLineRow(
+                        value = entry.text,
+                        label = dayLineSemanticLabel(index),
+                        focusRequester = requester,
+                        onValueChange = { updated ->
+                            hasLocalEdits = true
+                            dayLineEntries = dayLineEntries.map {
+                                if (it.id == entry.id) it.copy(text = updated) else it
+                            }
+                            if (currentOnSaveDraft != null) {
+                                draftController.markDayLinePending()
+                            }
+                            dayLineTypingRevision += 1
+                        },
+                        onCommit = {
+                            if (currentOnSaveDraft != null) requestSave(InterestQuestion.DayLines)
+                        },
+                        onRemove = {
+                            hasLocalEdits = true
+                            val hadText = entry.text.isNotBlank()
+                            dayLineEntries = if (dayLineEntries.size <= 1) {
+                                listOf(entry.copy(text = ""))
+                            } else {
+                                dayLineEntries.filterNot { it.id == entry.id }
+                            }
+                            if (currentOnSaveDraft != null && (hadText || draftController.errorQ2 != null)) {
+                                draftController.markDayLinePending()
+                                requestSave(InterestQuestion.DayLines)
+                            }
+                        },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(Space.s4))
+            SecondaryButton(
+                text = ADD_ANOTHER,
+                onClick = {
+                    hasLocalEdits = true
+                    val newId = nextDayLineId++
+                    dayLineEntries = dayLineEntries + DayLineEntry(id = newId, text = "")
+                    pendingFocusDayLineId = newId
+                },
+                icon = MatutineIcons.Plus,
+            )
+            draftController.errorQ2?.let { message ->
+                Spacer(Modifier.height(Space.s2))
+                InterestsSaveError(message)
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = Space.s6),
             contentAlignment = Alignment.TopCenter,
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = InterestsFormMaxWidth)
-                    .fillMaxWidth(),
-            ) {
-                GroupHeader(
-                    text = EditionCopy.WHAT_DO_YOU_WANT_TO_READ_ABOUT,
-                    first = true,
-                    trailing = {
-                        SavedIndicator(
-                            visible = draftController.showSavedQ1,
-                            eventKey = draftController.savedCountQ1,
-                        )
-                    },
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
-                    verticalArrangement = Arrangement.spacedBy(Space.s2),
+            if (preview != null && widthClass == WidthClass.Expanded) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(InterestsPreviewGap),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    InterestChoices.forEach { choice ->
-                        ToggleChip(
-                            label = choice,
-                            selected = choice in selected,
-                            onToggle = { toggleChoice(choice) },
-                        )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(max = InterestsFormMaxWidth)
+                            .fillMaxWidth(),
+                    ) {
+                        formContent()
                     }
-                    if (freeLine.isNotBlank()) {
-                        RemovableChip(
-                            label = freeLine,
-                            onRemove = removeOwnTopic,
-                            removeContentDescription = removableTopicDescription(freeLine),
+                    InterestsPreviewCard(
+                        preview = preview,
+                        modifier = Modifier
+                            .width(InterestsPreviewWidth)
+                            .stickyInScroll(scrollState, InterestsPreviewStickyInset),
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = InterestsFormMaxWidth)
+                        .fillMaxWidth(),
+                ) {
+                    formContent()
+                    if (preview != null) {
+                        Spacer(Modifier.height(Space.s8))
+                        InterestsPreviewCard(
+                            preview = preview,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
-                Spacer(Modifier.height(Space.s4))
-                AddField(
-                    label = ADD_OWN_TOPIC_LABEL,
-                    addContentDescription = ADD_OWN_TOPIC_LABEL,
-                    onAdd = addOwnTopic,
-                    modifier = Modifier.reportsTextFocusWithin(),
-                )
-                draftController.errorQ1?.let { message ->
-                    Spacer(Modifier.height(Space.s2))
-                    InterestsSaveError(message)
-                }
+            }
+        }
+    }
+}
 
-                GroupHeader(
-                    text = EditionCopy.WHAT_SHOULD_THE_PAGE_NOTICE,
-                    first = false,
-                    trailing = {
-                        SavedIndicator(
-                            visible = draftController.showSavedQ2,
-                            eventKey = draftController.savedCountQ2,
-                        )
-                    },
-                )
+@Composable
+private fun InterestsPreviewCard(
+    preview: InterestsPreview,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    DataCard(modifier = modifier) {
+        SubHeader(PREVIEW_HEADING)
+        if (!preview.hasTopics) {
+            Text(
+                text = PREVIEW_NO_TOPICS,
+                style = type.ui,
+                color = colors.ink2,
+                modifier = Modifier.readingMeasure(type.ui),
+            )
+        } else {
+            val lead = preview.lead
+            if (lead == null) {
                 Text(
-                    text = DAY_LINES_HELP,
-                    style = MatutineTheme.type.ui,
+                    text = PREVIEW_NONE_MATCH,
+                    style = type.ui,
                     color = colors.ink2,
-                    modifier = Modifier.readingMeasure(MatutineTheme.type.ui),
+                    modifier = Modifier.readingMeasure(type.ui),
                 )
-                Spacer(Modifier.height(Space.s4))
-
-                dayLineEntries.forEachIndexed { index, entry ->
-                    if (index > 0) Spacer(Modifier.height(Space.s3))
-                    key(entry.id) {
-                        val requester = remember(entry.id) {
-                            dayLineFocusRequesters.getOrPut(entry.id) { FocusRequester() }
+            } else {
+                Text(
+                    text = PREVIEW_LEAD_LABEL,
+                    style = type.ui,
+                    color = colors.ink2,
+                    modifier = Modifier.readingMeasure(type.ui),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s1)) {
+                    Text(
+                        text = lead.story.headline,
+                        style = type.note,
+                        color = colors.ink,
+                    )
+                    Text(
+                        text = previewMatchesText(lead.matches),
+                        style = type.meta,
+                        color = colors.ink2,
+                    )
+                }
+                if (preview.then.isNotEmpty()) {
+                    Text(
+                        text = PREVIEW_THEN_LABEL,
+                        style = type.ui,
+                        color = colors.ink2,
+                        modifier = Modifier.readingMeasure(type.ui),
+                    )
+                    preview.then.forEach { item ->
+                        Hairline()
+                        Column(verticalArrangement = Arrangement.spacedBy(Space.s1)) {
+                            Text(
+                                text = item.story.headline,
+                                style = type.note,
+                                color = colors.ink,
+                            )
+                            Text(
+                                text = previewMatchesText(item.matches),
+                                style = type.meta,
+                                color = colors.ink2,
+                            )
                         }
-                        DisposableEffect(entry.id) {
-                            onDispose {
-                                dayLineFocusRequesters.remove(entry.id)
-                            }
-                        }
-                        DayLineRow(
-                            value = entry.text,
-                            label = dayLineSemanticLabel(index),
-                            focusRequester = requester,
-                            onValueChange = { updated ->
-                                hasLocalEdits = true
-                                dayLineEntries = dayLineEntries.map {
-                                    if (it.id == entry.id) it.copy(text = updated) else it
-                                }
-                                if (currentOnSaveDraft != null) {
-                                    draftController.markDayLinePending()
-                                }
-                                dayLineTypingRevision += 1
-                            },
-                            onCommit = {
-                                if (currentOnSaveDraft != null) requestSave(InterestQuestion.DayLines)
-                            },
-                            onRemove = {
-                                hasLocalEdits = true
-                                val hadText = entry.text.isNotBlank()
-                                dayLineEntries = if (dayLineEntries.size <= 1) {
-                                    listOf(entry.copy(text = ""))
-                                } else {
-                                    dayLineEntries.filterNot { it.id == entry.id }
-                                }
-                                if (currentOnSaveDraft != null && (hadText || draftController.errorQ2 != null)) {
-                                    draftController.markDayLinePending()
-                                    requestSave(InterestQuestion.DayLines)
-                                }
-                            },
-                        )
                     }
                 }
-
-                Spacer(Modifier.height(Space.s4))
-                SecondaryButton(
-                    text = ADD_ANOTHER,
-                    onClick = {
-                        hasLocalEdits = true
-                        val newId = nextDayLineId++
-                        dayLineEntries = dayLineEntries + DayLineEntry(id = newId, text = "")
-                        pendingFocusDayLineId = newId
-                    },
-                    icon = MatutineIcons.Plus,
+            }
+            if (preview.unmatchedTopics.isNotEmpty()) {
+                Hairline()
+                Text(
+                    text = previewUnmatchedText(preview.unmatchedTopics),
+                    style = type.ui,
+                    color = colors.ink2,
+                    modifier = Modifier.readingMeasure(type.ui),
                 )
-                draftController.errorQ2?.let { message ->
-                    Spacer(Modifier.height(Space.s2))
-                    InterestsSaveError(message)
-                }
             }
         }
     }

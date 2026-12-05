@@ -141,6 +141,19 @@ fun ServerPaperApp(
             if (paper == null || paperModel == null) {
                 OpeningPaperChrome()
             } else {
+                val generateFromAdmin: () -> Unit = {
+                    if (!admin.generating) {
+                        scope.launch {
+                            val next = admin.generateEdition()
+                            if (next != null) {
+                                edition = next
+                                paperModel.replaceEdition(next)
+                                adminTopics = admin.topics
+                                screen = WebPaperScreen.Edition
+                            }
+                        }
+                    }
+                }
                 when (screen) {
                     WebPaperScreen.Edition -> EditionScreen(
                         state = EditionUiState.Ready(paper),
@@ -196,17 +209,7 @@ fun ServerPaperApp(
                         onSaveSharedToken = { scope.launch { admin.saveSharedToken() } },
                         onOpenInterests = { screen = WebPaperScreen.Interests },
                         generating = admin.generating,
-                        onGenerate = {
-                            scope.launch {
-                                val next = admin.generateEdition()
-                                if (next != null) {
-                                    edition = next
-                                    paperModel.replaceEdition(next)
-                                    adminTopics = admin.topics
-                                    screen = WebPaperScreen.Edition
-                                }
-                            }
-                        },
+                        onGenerate = generateFromAdmin,
                         onBack = { screen = WebPaperScreen.Edition },
                     )
                     WebPaperScreen.Interests -> InterestsScreen(
@@ -225,6 +228,8 @@ fun ServerPaperApp(
                             if (ok) adminTopics = topics
                             ok
                         },
+                        onGenerate = generateFromAdmin,
+                        previewStories = paper.stories,
                     )
                 }
             }
