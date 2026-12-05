@@ -81,6 +81,8 @@ class LocalEditionRepository(
 
     override fun savedTopics(): List<String> = store.readSettings()?.topics.orEmpty()
 
+    override fun savedDayLines(): List<String> = store.readSettings()?.dayLines.orEmpty()
+
     override fun savedNotificationTime(): String =
         store.readSettings()?.resolvedNotificationTime() ?: DEFAULT_NOTIFICATION_TIME
 
@@ -95,9 +97,17 @@ class LocalEditionRepository(
 
     override fun saveTopics(topics: List<String>) {
         val current = store.readSettings() ?: ReaderSettings()
+        saveTopics(topics, current.dayLines)
+    }
+
+    override fun saveTopics(topics: List<String>, dayLines: List<String>) {
+        val current = store.readSettings() ?: ReaderSettings()
+        val normalizedTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }
+        val normalizedDayLines = retainDayLinesInTopics(normalizedTopics, dayLines)
         store.writeSettings(
             current.copy(
-                topics = topics.map { it.trim() }.filter { it.isNotEmpty() },
+                topics = normalizedTopics,
+                dayLines = normalizedDayLines,
             ),
         )
     }
@@ -481,6 +491,8 @@ interface EditionRepository {
     suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit>
     fun savedTopics(): List<String>
     fun saveTopics(topics: List<String>)
+    fun savedDayLines(): List<String> = emptyList()
+    fun saveTopics(topics: List<String>, dayLines: List<String>) = saveTopics(topics)
     fun savedNotificationTime(): String
     fun saveNotificationTime(time: String): Result<Unit>
     fun savedNotificationBody(): String

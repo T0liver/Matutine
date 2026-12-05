@@ -20,6 +20,7 @@ import hu.toliver.matutine.edition.encodeCalDavAccount
 import hu.toliver.matutine.edition.encodeReaderSettings
 import hu.toliver.matutine.edition.encodeServerProcessConfig
 import hu.toliver.matutine.edition.encodeSourceList
+import hu.toliver.matutine.edition.retainDayLinesInTopics
 
 class ServerAdminModel(
   val bearerToken: String,
@@ -54,9 +55,12 @@ class ServerAdminModel(
         private set
     var topics by mutableStateOf<List<String>>(emptyList())
         private set
+    var dayLines by mutableStateOf<List<String>>(emptyList())
+        private set
     var generating by mutableStateOf(false)
         private set
 
+    private var loadedSettings = ReaderSettings()
     private var feedBaseline = emptyList<String>()
     private var sourcesLoaded = false
     private var savingFeeds = false
@@ -69,7 +73,9 @@ class ServerAdminModel(
         val settings = apiGet("/settings", bearerToken).let { response ->
             if (response.status == 200) decodeReaderSettings(response.body) else ReaderSettings()
         }
+        loadedSettings = settings
         topics = settings.topics
+        dayLines = settings.dayLines
         geminiKey = settings.geminiKey
         val sources = apiGet("/sources", bearerToken)
         if (sources.status == 200) {
@@ -240,8 +246,15 @@ class ServerAdminModel(
     }
 
     suspend fun saveGeminiKey() {
-        val settings = ReaderSettings(topics = topics, geminiKey = geminiKey.trim())
-        apiPut("/settings", bearerToken, encodeReaderSettings(settings))
+        val settings = loadedSettings.copy(
+            topics = topics,
+            dayLines = dayLines,
+            geminiKey = geminiKey.trim(),
+        )
+        val response = apiPut("/settings", bearerToken, encodeReaderSettings(settings))
+        if (response.status == 200) {
+            loadedSettings = runCatching { decodeReaderSettings(response.body) }.getOrDefault(settings)
+        }
     }
 
     suspend fun saveSharedToken() {
@@ -259,10 +272,26 @@ class ServerAdminModel(
         )
     }
 
-    suspend fun saveTopics(values: List<String>): Boolean {
-        topics = values
-        val settings = ReaderSettings(topics = values, geminiKey = geminiKey.trim())
-        return apiPut("/settings", bearerToken, encodeReaderSettings(settings)).status == 200
+    suspend fun saveTopics(values: List<String>): Boolean =
+        saveTopics(values, dayLines)
+
+    suspend fun saveTopics(values: List<String>, dayLines: List<String>): Boolean {
+        val normalizedTopics = values.map { it.trim() }.filter { it.isNotEmpty() }
+        val normalizedDayLines = retainDayLinesInTopics(normalizedTopics, dayLines)
+        val settings = loadedSettings.copy(
+            topics = normalizedTopics,
+            dayLines = normalizedDayLines,
+            geminiKey = geminiKey.trim(),
+        )
+        val response = apiPut("/settings", bearerToken, encodeReaderSettings(settings))
+        if (response.status == 200) {
+            val saved = runCatching { decodeReaderSettings(response.body) }.getOrDefault(settings)
+            loadedSettings = saved
+            topics = saved.topics
+            this.dayLines = saved.dayLines
+            return true
+        }
+        return false
     }
 
     suspend fun generateEdition(): Edition? {

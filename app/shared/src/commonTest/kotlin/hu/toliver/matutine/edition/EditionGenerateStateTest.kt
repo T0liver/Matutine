@@ -181,6 +181,31 @@ class EditionGenerateStateTest {
     }
 
     @Test
+    fun topicsAndDayLinesLoadAndSaveApartIncludingMultipleOwnTopicsWithEmptyDayLines() {
+        val repository = FakeEditionRepository(
+            sample,
+            initialTopics = listOf("Technology", "bike", "Dentist at three"),
+            initialDayLines = listOf("Dentist at three"),
+        )
+        val viewModel = viewModel(repository)
+        assertEquals(listOf("Technology", "bike", "Dentist at three"), viewModel.topics)
+        assertEquals(listOf("Dentist at three"), viewModel.dayLines)
+
+        assertTrue(viewModel.saveTopics(listOf("Technology", "bike", "Rust"), emptyList()))
+        assertEquals(listOf("Technology", "bike", "Rust"), viewModel.topics)
+        assertEquals(emptyList(), viewModel.dayLines)
+
+        assertTrue(
+            viewModel.saveTopics(
+                listOf("Technology", "bike", "Rust", "Call Alex"),
+                listOf("Call Alex"),
+            ),
+        )
+        assertEquals(listOf("Technology", "bike", "Rust", "Call Alex"), viewModel.topics)
+        assertEquals(listOf("Call Alex"), viewModel.dayLines)
+    }
+
+    @Test
     fun savedTopicsFailureLeavesTheListEmpty() {
         val repository = FakeEditionRepository(sample, failSavedTopics = true)
         val viewModel = viewModel(repository)
@@ -481,6 +506,7 @@ private class FakeEditionRepository(
     initialFeeds: List<String> = emptyList(),
     initialCalendars: List<String> = emptyList(),
     initialTopics: List<String> = emptyList(),
+    initialDayLines: List<String> = emptyList(),
     initialCalDav: CalDavAccount? = null,
     initialSaveSucceeds: Boolean = false,
     private val failSavedFeedUrls: Boolean = false,
@@ -494,6 +520,7 @@ private class FakeEditionRepository(
     private val feeds = initialFeeds.toMutableList()
     private val calendars = initialCalendars.toMutableList()
     private val topics = initialTopics.toMutableList()
+    private val dayLines = initialDayLines.toMutableList()
     private val calDavAccount = initialCalDav
     var saveSucceeds: Boolean = initialSaveSucceeds
     var saveCalendarSucceeds: Boolean = false
@@ -524,9 +551,22 @@ private class FakeEditionRepository(
         return topics.toList()
     }
 
+    override fun savedDayLines(): List<String> {
+        if (failSavedTopics) error("corrupt settings")
+        return dayLines.toList()
+    }
+
     override fun saveTopics(topics: List<String>) {
+        saveTopics(topics, dayLines.toList())
+    }
+
+    override fun saveTopics(topics: List<String>, dayLines: List<String>) {
+        val normalizedTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }
+        val normalizedDayLines = retainDayLinesInTopics(normalizedTopics, dayLines)
         this.topics.clear()
-        this.topics += topics
+        this.topics += normalizedTopics
+        this.dayLines.clear()
+        this.dayLines += normalizedDayLines
     }
 
     override fun savedNotificationTime(): String = DEFAULT_NOTIFICATION_TIME

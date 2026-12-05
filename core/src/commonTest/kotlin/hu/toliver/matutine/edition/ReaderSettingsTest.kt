@@ -2,7 +2,9 @@ package hu.toliver.matutine.edition
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ReaderSettingsTest {
     @Test
@@ -92,5 +94,68 @@ class ReaderSettingsTest {
         assertEquals("dark", normalizeEditionThemeId("DARK"))
         assertNull(normalizeEditionThemeId("newsprint"))
         assertNull(normalizeEditionThemeId(""))
+    }
+
+    @Test
+    fun legacySettingsJsonWithoutDayLines_guessesFirstCustomAsOwnAndRestAsDayLines() {
+        val legacyJson = """{"topics":["Technology","bike","Dentist at three","Finance","Call Alex"]}"""
+        assertFalse(legacyJson.contains("dayLines"))
+
+        val decoded = decodeReaderSettings(legacyJson)
+        assertEquals(
+            listOf("Technology", "bike", "Dentist at three", "Finance", "Call Alex"),
+            decoded.topics,
+        )
+        assertEquals(listOf("Dentist at three", "Call Alex"), decoded.dayLines)
+
+        val nullDayLines = decodeReaderSettings(
+            """{"topics":["Technology","bike","Dentist at three"],"dayLines":null}""",
+        )
+        assertEquals(listOf("Dentist at three"), nullDayLines.dayLines)
+
+        val encoded = encodeReaderSettings(decoded)
+        assertTrue(encoded.contains(""""dayLines":["Dentist at three","Call Alex"]"""))
+    }
+
+    @Test
+    fun newSettingsJsonWithExplicitEmptyDayLines_keepsEmptyDayLinesWithManyOwnTopics() {
+        val json = """{"topics":["Technology","bike","Rust","Kotlin"],"dayLines":[]}"""
+        val decoded = decodeReaderSettings(json)
+        assertEquals(listOf("Technology", "bike", "Rust", "Kotlin"), decoded.topics)
+        assertEquals(emptyList(), decoded.dayLines)
+
+        val roundTripped = decodeReaderSettings(encodeReaderSettings(decoded))
+        assertEquals(listOf("Technology", "bike", "Rust", "Kotlin"), roundTripped.topics)
+        assertEquals(emptyList(), roundTripped.dayLines)
+    }
+
+    @Test
+    fun topicsFromInterestsWithMultipleOwnTopics_ordersChoicesThenOwnTopicsThenDayLines() {
+        val topics = topicsFromInterests(
+            selectedChoices = listOf("Science", "Local"),
+            ownTopics = listOf("  bike ", "", "Rust"),
+            dayLines = listOf("  Dentist at three ", " "),
+        )
+        val dayLines = dayLinesFromInterests(listOf("  Dentist at three ", " "))
+
+        assertEquals(listOf("Science", "Local", "bike", "Rust", "Dentist at three"), topics)
+        assertEquals(listOf("Dentist at three"), dayLines)
+    }
+
+    @Test
+    fun retainDayLinesInTopics_keepsOnlyMarkedSubsetRespectingMultiplicity() {
+        val topics = listOf("Technology", "bike", "Dentist at three", "bike")
+        assertEquals(
+            listOf("Dentist at three", "bike"),
+            retainDayLinesInTopics(topics, listOf("  Dentist at three ", "missing", "bike", "")),
+        )
+        assertEquals(
+            listOf("Dentist at three"),
+            retainDayLinesInTopics(
+                listOf("Technology", "Dentist at three"),
+                listOf("Dentist at three", "Dentist at three"),
+            ),
+        )
+        assertEquals(emptyList(), retainDayLinesInTopics(emptyList(), listOf("Dentist at three")))
     }
 }

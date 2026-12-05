@@ -1985,6 +1985,66 @@ class EditionTaskPersistenceTest {
         assertTrue(repo.saveGeminiKey("next").isFailure)
         assertEquals("configured", store.readSettings()?.geminiKey)
     }
+
+    @Test
+    fun legacySettingsWithoutDayLines_readsGuessedDayLinesAndWritesNewShapeOnSave() {
+        val legacyJson = """{"topics":["Technology","bike","Dentist at three","Call Alex"]}"""
+        val store = FakeStore(settings = decodeReaderSettings(legacyJson))
+        val repo = LocalEditionRepository(store)
+
+        assertEquals(
+            listOf("Technology", "bike", "Dentist at three", "Call Alex"),
+            repo.savedTopics(),
+        )
+        assertEquals(listOf("Dentist at three", "Call Alex"), repo.savedDayLines())
+
+        repo.saveTopics(
+            topics = listOf("Technology", "bike", "Rust", "Dentist at three"),
+            dayLines = listOf("Dentist at three"),
+        )
+        val written = encodeReaderSettings(requireNotNull(store.readSettings()))
+        assertTrue(written.contains(""""dayLines":["Dentist at three"]"""))
+        assertEquals(listOf("Technology", "bike", "Rust", "Dentist at three"), repo.savedTopics())
+        assertEquals(listOf("Dentist at three"), repo.savedDayLines())
+    }
+
+    @Test
+    fun saveTopicsWithMultipleOwnTopicsAndEmptyDayLines_keepsOwnTopicsAndRanksFromAllTopics() = runTest {
+        val store = FakeStore(sourceList = SourceList(feeds = listOf("https://example.com/rss.xml")))
+        val repo = LocalEditionRepository(store, today = { sampleDay }, readFeed = { TOPIC_RSS })
+        val topics = topicsFromInterests(
+            selectedChoices = emptyList(),
+            ownTopics = listOf("bike", "studios"),
+            dayLines = emptyList(),
+        )
+
+        repo.saveTopics(topics = topics, dayLines = emptyList())
+
+        assertEquals(listOf("bike", "studios"), repo.savedTopics())
+        assertEquals(emptyList(), repo.savedDayLines())
+        val reloaded = decodeReaderSettings(encodeReaderSettings(requireNotNull(store.readSettings())))
+        assertEquals(listOf("bike", "studios"), reloaded.topics)
+        assertEquals(emptyList(), reloaded.dayLines)
+
+        val edition = repo.generateToday().getOrThrow()
+        assertEquals("TECHNOLOGY firms buy studios", edition.stories.first().headline)
+        assertEquals(emptyList(), repo.savedDayLines())
+    }
+
+    @Test
+    fun dayLinesStayUntilRemovedAcrossMorningRunAndRegenerate() = runTest {
+        val store = FakeStore(sourceList = SourceList(feeds = listOf("https://example.com/rss.xml")))
+        val repo = LocalEditionRepository(store, today = { sampleDay }, readFeed = { PERSONAL_RSS })
+        repo.saveTopics(
+            topics = listOf("Technology", "bike", "Rust", "Dentist at three"),
+            dayLines = listOf("Dentist at three", "orphan-not-in-topics"),
+        )
+
+        assertEquals(listOf("Dentist at three"), repo.savedDayLines())
+        repo.runMorning().getOrThrow()
+        repo.generateToday().getOrThrow()
+        assertEquals(listOf("Dentist at three"), repo.savedDayLines())
+    }
 }
 
 class SampleGeneratorTest {

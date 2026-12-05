@@ -181,4 +181,32 @@ class FileEditionStoreTest {
         assertEquals(listOf(otherDay), store.loadExtras("2026-11-06"))
         assertEquals(morning, store.loadMorningEdition("2026-11-07"))
     }
+
+    @Test
+    fun legacySettingsFileWithoutDayLines_readsGuessAndRewritesNewShapeOnSave() {
+        val dir = Files.createTempDirectory("matutine-legacy-settings").toFile()
+        val settingsFile = File(dir, "settings.json")
+        val legacyJson = """{"topics":["Technology","bike","Dentist at three","Call Alex"]}"""
+        settingsFile.writeText(legacyJson)
+
+        val store = FileEditionStore(dir.absolutePath)
+        val repo = LocalEditionRepository(store)
+
+        assertEquals(
+            listOf("Technology", "bike", "Dentist at three", "Call Alex"),
+            repo.savedTopics(),
+        )
+        assertEquals(listOf("Dentist at three", "Call Alex"), repo.savedDayLines())
+        assertEquals(legacyJson, settingsFile.readText())
+
+        repo.saveTopics(
+            topics = listOf("Technology", "bike", "Rust"),
+            dayLines = emptyList(),
+        )
+        assertTrue(settingsFile.readText().contains(""""dayLines":[]"""))
+
+        val reloadedRepo = LocalEditionRepository(FileEditionStore(dir.absolutePath))
+        assertEquals(listOf("Technology", "bike", "Rust"), reloadedRepo.savedTopics())
+        assertEquals(emptyList(), reloadedRepo.savedDayLines())
+    }
 }

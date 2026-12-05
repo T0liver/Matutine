@@ -4,6 +4,7 @@ import androidx.compose.ui.input.key.Key
 import hu.toliver.matutine.edition.EditionStory
 import hu.toliver.matutine.edition.EditionTranscript
 import hu.toliver.matutine.edition.StoryRank
+import hu.toliver.matutine.edition.dayLinesFromInterests
 import hu.toliver.matutine.edition.topicsFromInterests
 import hu.toliver.matutine.ui.components.shell.KeyPress
 import hu.toliver.matutine.ui.components.shell.commandRowsFor
@@ -384,5 +385,156 @@ class InterestsScreenTest {
         assertEquals(listOf("Matches “Finance”", "Matches “Technology”", "Matches “Technology”"), preview.then.map { previewMatchesText(it.matches) })
         assertEquals(listOf("bike"), preview.unmatchedTopics)
         assertEquals("No story today matches “bike”.", previewUnmatchedText(preview.unmatchedTopics))
+    }
+
+    @Test
+    fun draftFromTopicsWithExplicitEmptyDayLinesKeepsManyOwnTopics() {
+        val draft = draftFromTopics(
+            topics = listOf("Technology", "bike", "Rust", "Kotlin"),
+            dayLines = emptyList(),
+        )
+        assertEquals(listOf("Technology"), draft.selected)
+        assertEquals(listOf("bike", "Rust", "Kotlin"), draft.ownTopics)
+        assertEquals(listOf(""), draft.dayLines)
+    }
+
+    @Test
+    fun draftFromTopicsWithExplicitDayLinesSeparatesChoicesManyOwnTopicsAndDayLines() {
+        val draft = draftFromTopics(
+            topics = listOf("Technology", "Finance", "bike", "Rust", "Dentist at three", "Call Alex"),
+            dayLines = listOf("Dentist at three", "Call Alex"),
+        )
+        assertEquals(listOf("Technology", "Finance"), draft.selected)
+        assertEquals(listOf("bike", "Rust"), draft.ownTopics)
+        assertEquals(listOf("Dentist at three", "Call Alex"), draft.dayLines)
+
+        val overlapChoice = draftFromTopics(
+            topics = listOf("Finance"),
+            dayLines = listOf("Finance"),
+        )
+        assertEquals(emptyList(), overlapChoice.selected)
+        assertEquals(emptyList(), overlapChoice.ownTopics)
+        assertEquals(listOf("Finance"), overlapChoice.dayLines)
+
+        val overlapOwnAndDay = draftFromTopics(
+            topics = listOf("bike", "bike"),
+            dayLines = listOf("bike"),
+        )
+        assertEquals(emptyList(), overlapOwnAndDay.selected)
+        assertEquals(listOf("bike"), overlapOwnAndDay.ownTopics)
+        assertEquals(listOf("bike"), overlapOwnAndDay.dayLines)
+    }
+
+    @Test
+    fun addingAndRemovingMultipleOwnTopicsAndEditingDayLinesRoundTripsCleanly() {
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        var selected = listOf("Science")
+        var ownTopics = emptyList<String>()
+        var dayLines = listOf("")
+
+        assertNull(addOwnTopicTo(selected, ownTopics, "   "))
+
+        addOwnTopicTo(selected, ownTopics, "  bike  ")!!.let { (nextSelected, nextOwn) ->
+            selected = nextSelected
+            ownTopics = nextOwn
+        }
+        addOwnTopicTo(selected, ownTopics, "Rust")!!.let { (nextSelected, nextOwn) ->
+            selected = nextSelected
+            ownTopics = nextOwn
+        }
+        addOwnTopicTo(selected, ownTopics, "Kotlin")!!.let { (nextSelected, nextOwn) ->
+            selected = nextSelected
+            ownTopics = nextOwn
+        }
+        // Case-insensitive duplicate own topic does not duplicate the chip.
+        addOwnTopicTo(selected, ownTopics, "BIKE")!!.let { (nextSelected, nextOwn) ->
+            selected = nextSelected
+            ownTopics = nextOwn
+        }
+        // Case-insensitive preset name toggles on the preset chip instead of an own-topic chip.
+        addOwnTopicTo(selected, ownTopics, "finance")!!.let { (nextSelected, nextOwn) ->
+            selected = nextSelected
+            ownTopics = nextOwn
+        }
+        assertEquals(listOf("Science", "Finance"), selected)
+        assertEquals(listOf("bike", "Rust", "Kotlin"), ownTopics)
+
+        ownTopics = removeOwnTopicFrom(ownTopics, "Rust")
+        assertEquals(listOf("bike", "Kotlin"), ownTopics)
+
+        dayLines = listOf("Dentist at three", "", "Call Alex")
+        val savedPayloads = mutableListOf<Pair<List<String>, List<String>>>()
+        val controller = InterestsDraftController(emptyList(), emptyList())
+
+        scope.launch {
+            controller.save(
+                question = InterestQuestion.Topics,
+                currentTopics = { topicsFromInterests(selected, ownTopics, dayLines) },
+                currentDayLines = { dayLinesFromInterests(dayLines) },
+                saver = { t, d ->
+                    savedPayloads += t to d
+                    true
+                },
+            )
+        }
+        assertEquals(1, savedPayloads.size)
+        val (persistedTopics, persistedDayLines) = savedPayloads.single()
+        assertEquals(
+            listOf("Science", "Finance", "bike", "Kotlin", "Dentist at three", "Call Alex"),
+            persistedTopics,
+        )
+        assertEquals(listOf("Dentist at three", "Call Alex"), persistedDayLines)
+
+        val rehydrated = draftFromTopics(persistedTopics, persistedDayLines)
+        assertEquals(listOf("Science", "Finance"), rehydrated.selected)
+        assertEquals(listOf("bike", "Kotlin"), rehydrated.ownTopics)
+        assertEquals(listOf("Dentist at three", "Call Alex"), rehydrated.dayLines)
+
+        // Changing a day line into an own topic keeps `topics` identical while changing `dayLines`;
+        // the controller still persists the new `dayLines` partition.
+        ownTopics = ownTopics + "Call Alex"
+        dayLines = listOf("Dentist at three")
+        scope.launch {
+            controller.save(
+                question = InterestQuestion.DayLines,
+                currentTopics = { topicsFromInterests(selected, ownTopics, dayLines) },
+                currentDayLines = { dayLinesFromInterests(dayLines) },
+                saver = { t, d ->
+                    savedPayloads += t to d
+                    true
+                },
+            )
+        }
+        assertEquals(2, savedPayloads.size)
+        assertEquals(listOf("Dentist at three"), savedPayloads.last().second)
+    }
+
+    @Test
+    fun dynamicCommandsSupportMultipleOwnTopicsForRemoveAndSuppressDuplicateAdd() {
+        val removedOwn = mutableListOf<String>()
+        val addedOwn = mutableListOf<String>()
+        val source = interestsCommandSource(
+            selected = listOf("Technology"),
+            ownTopics = listOf("bike", "Kotlin"),
+            onBack = {},
+            onToggleChoice = {},
+            onAddOwnTopic = { addedOwn += it },
+            onRemoveOwnTopic = { removedOwn += it },
+        )
+
+        val kotlinRows = commandRowsFor(source, "kotlin")
+        assertEquals(listOf("Remove topic: Kotlin"), kotlinRows.map { it.label })
+        kotlinRows.single().run()
+        assertEquals(listOf("Kotlin"), removedOwn)
+
+        val bikeRows = commandRowsFor(source, "bike")
+        assertEquals(listOf("Remove topic: bike"), bikeRows.map { it.label })
+        bikeRows.single().run()
+        assertEquals(listOf("Kotlin", "bike"), removedOwn)
+
+        val newOwnRows = commandRowsFor(source, "rust")
+        assertEquals(listOf("Add a topic: “rust”"), newOwnRows.map { it.label })
+        newOwnRows.single().run()
+        assertEquals(listOf("rust"), addedOwn)
     }
 }

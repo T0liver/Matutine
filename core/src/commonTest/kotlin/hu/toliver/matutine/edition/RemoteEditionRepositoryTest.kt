@@ -228,6 +228,32 @@ class RemoteEditionRepositoryTest {
         assertEquals(0, store.sourceWrites)
     }
 
+    @Test
+    fun remoteTopicsAndDayLinesStayApartAndRoundTripEmptyDayLinesLocally() = runTest {
+        val settingsStore = MemoryStore()
+        val localRepo = LocalEditionRepository(settingsStore, today = { day })
+        val transport = ScriptedTransport { _, _ -> error("unused") }
+        val repo = RemoteEditionRepository(
+            local = localRepo,
+            store = settingsStore,
+            link = ServerLink(baseUrl = "http://192.168.0.5:8080", token = "secret"),
+            transport = transport,
+            today = { day },
+        )
+
+        repo.saveTopics(listOf("Technology", "bike", "Rust"), emptyList())
+        assertEquals(listOf("Technology", "bike", "Rust"), repo.savedTopics())
+        assertEquals(emptyList(), repo.savedDayLines())
+
+        repo.saveTopics(
+            listOf("Technology", "bike", "Rust", "Dentist at three"),
+            listOf("Dentist at three"),
+        )
+        assertEquals(listOf("Technology", "bike", "Rust", "Dentist at three"), repo.savedTopics())
+        assertEquals(listOf("Dentist at three"), repo.savedDayLines())
+        assertEquals(emptyList(), transport.calls)
+    }
+
     private fun repository(
         store: MemoryStore,
         local: LocalFake,
@@ -263,13 +289,16 @@ private class MemoryStore(
     var morningWrites = 0
     var sourceWrites = 0
     var snapshotWrites = 0
+    private var settings: ReaderSettings? = null
 
     override fun readSourceList(): SourceList? = null
     override fun writeSourceList(sourceList: SourceList) {
         sourceWrites += 1
     }
-    override fun readSettings(): ReaderSettings? = null
-    override fun writeSettings(settings: ReaderSettings) = Unit
+    override fun readSettings(): ReaderSettings? = settings
+    override fun writeSettings(settings: ReaderSettings) {
+        this.settings = settings
+    }
     override fun loadMorningEdition(dayKey: String): Edition? = morning?.takeIf { it.dayKey == dayKey }
     override fun saveMorningEdition(edition: Edition) {
         morningWrites += 1

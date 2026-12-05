@@ -18,6 +18,7 @@ import hu.toliver.matutine.edition.encodeEditionList
 import hu.toliver.matutine.edition.encodeReaderSettings
 import hu.toliver.matutine.edition.encodeServerProcessConfig
 import hu.toliver.matutine.edition.encodeSourceList
+import hu.toliver.matutine.edition.retainDayLinesInTopics
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -41,9 +42,12 @@ internal fun Route.configureMatutineApi(runtime: ServerRuntime) {
             if (!authorize(call, runtime)) return@put
             val incoming = decodeReaderSettings(call.receiveText())
             val current = runtime.documents.readSettings() ?: ReaderSettings()
+            val normalizedTopics = incoming.topics.map { it.trim() }.filter { it.isNotEmpty() }
+            val normalizedDayLines = retainDayLinesInTopics(normalizedTopics, incoming.dayLines)
             runtime.documents.writeSettings(
                 current.copy(
-                    topics = incoming.topics,
+                    topics = normalizedTopics,
+                    dayLines = normalizedDayLines,
                     geminiKey = incoming.geminiKey.trim(),
                 ),
             )

@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.Dp
 import hu.toliver.matutine.edition.EditionCopy
 import hu.toliver.matutine.edition.EditionStory
 import hu.toliver.matutine.edition.EditionTranscript
+import hu.toliver.matutine.edition.INTEREST_CHOICES
+import hu.toliver.matutine.edition.dayLinesFromInterests
+import hu.toliver.matutine.edition.guessedDayLines
 import hu.toliver.matutine.edition.topicMatches
 import hu.toliver.matutine.edition.topicsFromInterests
 import hu.toliver.matutine.ui.components.AddField
@@ -86,18 +89,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-internal val InterestChoices: List<String> = listOf(
-    "Video games",
-    "Technology",
-    "Biology",
-    "Finance",
-    "Science",
-    "Sports",
-    "World news",
-    "Culture",
-    "Health",
-    "Local",
-)
+internal val InterestChoices: List<String> = INTEREST_CHOICES
 
 internal const val ADD_ANOTHER = "Add another"
 internal const val SAVE_TOPICS = "Save"
@@ -156,13 +148,20 @@ private data class DayLineEntry(val id: Int, val text: String)
 
 internal data class InterestDraft(
     val selected: List<String>,
-    val freeLine: String,
+    val ownTopics: List<String>,
     val dayLines: List<String>,
-)
+) {
+    val freeLine: String
+        get() = ownTopics.firstOrNull().orEmpty()
+}
 
 @Stable
-internal class InterestsDraftController(initialPersistedTopics: List<String>) {
+internal class InterestsDraftController(
+    initialPersistedTopics: List<String>,
+    initialPersistedDayLines: List<String> = emptyList(),
+) {
     var lastPersistedTopics by mutableStateOf(initialPersistedTopics)
+    var lastPersistedDayLines by mutableStateOf(initialPersistedDayLines)
     var pendingDayLineSave by mutableStateOf(false)
         private set
 
@@ -194,16 +193,38 @@ internal class InterestsDraftController(initialPersistedTopics: List<String>) {
         question: InterestQuestion,
         currentTopics: () -> List<String>,
         saver: suspend (List<String>) -> Boolean,
+    ): Boolean = save(
+        question = question,
+        currentTopics = currentTopics,
+        currentDayLines = { emptyList() },
+        saver = { topics, _ -> saver(topics) },
+    )
+
+    suspend fun save(
+        question: InterestQuestion,
+        currentTopics: () -> List<String>,
+        currentDayLines: () -> List<String>,
+        saver: suspend (List<String>, List<String>) -> Boolean,
     ): Boolean = saveMutex.withLock {
-        saveLocked(question, currentTopics, saver)
+        saveLocked(question, currentTopics, currentDayLines, saver)
     }
 
     suspend fun flushOnBack(
         currentTopics: () -> List<String>,
         saver: suspend (List<String>) -> Boolean,
+    ): Boolean = flushOnBack(
+        currentTopics = currentTopics,
+        currentDayLines = { emptyList() },
+        saver = { topics, _ -> saver(topics) },
+    )
+
+    suspend fun flushOnBack(
+        currentTopics: () -> List<String>,
+        currentDayLines: () -> List<String>,
+        saver: suspend (List<String>, List<String>) -> Boolean,
     ): Boolean = saveMutex.withLock {
         if (pendingDayLineSave) {
-            saveLocked(InterestQuestion.DayLines, currentTopics, saver)
+            saveLocked(InterestQuestion.DayLines, currentTopics, currentDayLines, saver)
         } else {
             val ok = lastAttemptSucceeded
             // Once Back has surfaced an in-flight failure on screen, a subsequent Back press leaves.
@@ -215,22 +236,28 @@ internal class InterestsDraftController(initialPersistedTopics: List<String>) {
     private suspend fun saveLocked(
         question: InterestQuestion,
         currentTopics: () -> List<String>,
-        saver: suspend (List<String>) -> Boolean,
+        currentDayLines: () -> List<String>,
+        saver: suspend (List<String>, List<String>) -> Boolean,
     ): Boolean {
         if (question == InterestQuestion.DayLines) {
             pendingDayLineSave = false
         }
-        val target = currentTopics()
+        val targetTopics = currentTopics()
+        val targetDayLines = currentDayLines()
         val hasQuestionError = when (question) {
             InterestQuestion.Topics -> errorQ1 != null
             InterestQuestion.DayLines -> errorQ2 != null
         }
-        if (target == lastPersistedTopics && !hasQuestionError) {
+        if (
+            targetTopics == lastPersistedTopics &&
+            targetDayLines == lastPersistedDayLines &&
+            !hasQuestionError
+        ) {
             lastAttemptSucceeded = true
             return true
         }
         val ok = try {
-            saver(target)
+            saver(targetTopics, targetDayLines)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -238,7 +265,8 @@ internal class InterestsDraftController(initialPersistedTopics: List<String>) {
         }
         lastAttemptSucceeded = ok
         if (ok) {
-            lastPersistedTopics = target
+            lastPersistedTopics = targetTopics
+            lastPersistedDayLines = targetDayLines
             errorQ1 = null
             errorQ2 = null
             when (question) {
@@ -267,21 +295,68 @@ internal class InterestsDraftController(initialPersistedTopics: List<String>) {
     }
 }
 
-internal fun draftFromTopics(topics: List<String>): InterestDraft {
+internal fun draftFromTopics(topics: List<String>): InterestDraft =
+    draftFromTopics(topics = topics, dayLines = guessedDayLines(topics))
+
+internal fun draftFromTopics(
+    topics: List<String>,
+    dayLines: List<String>,
+): InterestDraft {
+    val cleanTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }
+    val cleanDayLines = dayLinesFromInterests(dayLines)
+    val consumedAsDayLine = BooleanArray(cleanTopics.size)
+    for (dayLine in cleanDayLines.asReversed()) {
+        val matchIndex = (cleanTopics.lastIndex downTo 0).firstOrNull { index ->
+            !consumedAsDayLine[index] && cleanTopics[index] == dayLine
+        }
+        if (matchIndex != null) {
+            consumedAsDayLine[matchIndex] = true
+        }
+    }
     val known = InterestChoices.toSet()
     val selected = mutableListOf<String>()
-    val custom = mutableListOf<String>()
-    topics.forEach { topic ->
-        if (topic in known && topic !in selected) selected += topic
-        else custom += topic
+    val ownTopics = mutableListOf<String>()
+    cleanTopics.forEachIndexed { index, topic ->
+        if (consumedAsDayLine[index]) return@forEachIndexed
+        if (topic in known) {
+            if (topic !in selected) selected += topic
+        } else if (topic !in ownTopics) {
+            ownTopics += topic
+        }
     }
-    val dayLines = custom.drop(1)
     return InterestDraft(
         selected = selected,
-        freeLine = custom.firstOrNull().orEmpty(),
-        dayLines = dayLines.ifEmpty { listOf("") },
+        ownTopics = ownTopics,
+        dayLines = cleanDayLines.ifEmpty { listOf("") },
     )
 }
+
+internal fun toggleChoiceIn(selected: List<String>, choice: String): List<String> =
+    if (choice in selected) selected - choice else selected + choice
+
+internal fun addOwnTopicTo(
+    selected: List<String>,
+    ownTopics: List<String>,
+    raw: String,
+): Pair<List<String>, List<String>>? {
+    val entry = raw.trim()
+    if (entry.isEmpty()) return null
+    val knownChoice = InterestChoices.firstOrNull { it.equals(entry, ignoreCase = true) }
+    return if (knownChoice != null) {
+        val nextSelected = if (knownChoice in selected) selected else selected + knownChoice
+        nextSelected to ownTopics
+    } else {
+        val nextOwn = if (ownTopics.none { it.equals(entry, ignoreCase = true) }) {
+            ownTopics + entry
+        } else {
+            ownTopics
+        }
+        selected to nextOwn
+    }
+}
+
+internal fun removeOwnTopicFrom(ownTopics: List<String>, topic: String): List<String> =
+    ownTopics.filterNot { it == topic }
 
 internal fun dayLineSemanticLabel(index: Int): String = "Day line ${index + 1}"
 
@@ -353,6 +428,28 @@ internal fun interestsCommandSource(
     themeMode: ThemeMode? = null,
     onSelectTheme: ((ThemeMode) -> Unit)? = null,
     onGenerate: (() -> Unit)? = null,
+): CommandSource = interestsCommandSource(
+    selected = selected,
+    ownTopics = if (freeLine.isBlank()) emptyList() else listOf(freeLine),
+    onBack = onBack,
+    onToggleChoice = onToggleChoice,
+    onAddOwnTopic = onAddOwnTopic,
+    onRemoveOwnTopic = { onRemoveOwnTopic() },
+    themeMode = themeMode,
+    onSelectTheme = onSelectTheme,
+    onGenerate = onGenerate,
+)
+
+internal fun interestsCommandSource(
+    selected: List<String>,
+    ownTopics: List<String>,
+    onBack: () -> Unit,
+    onToggleChoice: (String) -> Unit,
+    onAddOwnTopic: (String) -> Unit,
+    onRemoveOwnTopic: (String) -> Unit,
+    themeMode: ThemeMode? = null,
+    onSelectTheme: ((ThemeMode) -> Unit)? = null,
+    onGenerate: (() -> Unit)? = null,
 ): CommandSource {
     val staticCommands = buildList {
         if (onGenerate != null) {
@@ -380,7 +477,7 @@ internal fun interestsCommandSource(
         interestsDynamicCommands(
             query = query,
             selected = selected,
-            freeLine = freeLine,
+            ownTopics = ownTopics,
             onToggleChoice = onToggleChoice,
             onAddOwnTopic = onAddOwnTopic,
             onRemoveOwnTopic = onRemoveOwnTopic,
@@ -395,6 +492,22 @@ internal fun interestsDynamicCommands(
     onToggleChoice: (String) -> Unit,
     onAddOwnTopic: (String) -> Unit,
     onRemoveOwnTopic: () -> Unit,
+): List<Command> = interestsDynamicCommands(
+    query = query,
+    selected = selected,
+    ownTopics = if (freeLine.isBlank()) emptyList() else listOf(freeLine),
+    onToggleChoice = onToggleChoice,
+    onAddOwnTopic = onAddOwnTopic,
+    onRemoveOwnTopic = { onRemoveOwnTopic() },
+)
+
+internal fun interestsDynamicCommands(
+    query: String,
+    selected: List<String>,
+    ownTopics: List<String>,
+    onToggleChoice: (String) -> Unit,
+    onAddOwnTopic: (String) -> Unit,
+    onRemoveOwnTopic: (String) -> Unit,
 ): List<Command> {
     val trimmed = query.trim()
     if (trimmed.length < DYNAMIC_COMMAND_MIN_QUERY) return emptyList()
@@ -412,13 +525,22 @@ internal fun interestsDynamicCommands(
                     }
                 }
             }
-            if (freeLine.isNotBlank() && words.all { it in freeLine.lowercase() }) {
-                add(Command("remove-own", REMOVE_TOPIC_PREFIX + freeLine, MatutineIcons.Close, run = onRemoveOwnTopic))
+            ownTopics.forEach { ownTopic ->
+                if (ownTopic.isNotBlank() && words.all { it in ownTopic.lowercase() }) {
+                    add(
+                        Command(
+                            id = "remove-own-$ownTopic",
+                            label = REMOVE_TOPIC_PREFIX + ownTopic,
+                            icon = MatutineIcons.Close,
+                            run = { onRemoveOwnTopic(ownTopic) },
+                        ),
+                    )
+                }
             }
         }
         addAll(choiceMatches.take(DYNAMIC_CHOICE_COMMAND_LIMIT))
         val isChoice = InterestChoices.any { it.equals(trimmed, ignoreCase = true) }
-        val isOwn = freeLine.isNotBlank() && freeLine.equals(trimmed, ignoreCase = true)
+        val isOwn = ownTopics.any { it.isNotBlank() && it.equals(trimmed, ignoreCase = true) }
         if (!isChoice && !isOwn) {
             add(Command("add-own-query", "$ADD_OWN_TOPIC_PREFIX$OPEN_QUOTE$trimmed$CLOSE_QUOTE", MatutineIcons.Plus, run = { onAddOwnTopic(trimmed) }))
         }
@@ -437,18 +559,22 @@ fun InterestsScreen(
     onSelectTheme: ((ThemeMode) -> Unit)? = null,
     onGenerate: (() -> Unit)? = null,
     previewStories: List<EditionStory> = emptyList(),
+    dayLines: List<String> = guessedDayLines(topics),
+    onSaveWithDayLines: ((List<String>, List<String>) -> Unit)? = null,
+    onSaveDraftWithDayLines: (suspend (List<String>, List<String>) -> Boolean)? = null,
 ) {
     val colors = MatutineTheme.colors
     val pointer = LocalInputKind.current == InputKind.Pointer
     val scope = rememberCoroutineScope()
 
-    val initialDraft = remember { draftFromTopics(topics) }
+    val initialDraft = remember { draftFromTopics(topics, dayLines) }
     var hydratedTopics by remember { mutableStateOf(topics) }
+    var hydratedDayLines by remember { mutableStateOf(dayLines) }
     var hasLocalEdits by remember { mutableStateOf(false) }
 
     var nextDayLineId by remember { mutableIntStateOf(initialDraft.dayLines.size) }
     var selected by remember { mutableStateOf(initialDraft.selected) }
-    var freeLine by remember { mutableStateOf(initialDraft.freeLine) }
+    var ownTopics by remember { mutableStateOf(initialDraft.ownTopics) }
     var dayLineEntries by remember {
         mutableStateOf(initialDraft.dayLines.mapIndexed { index, text -> DayLineEntry(index, text) })
     }
@@ -457,23 +583,26 @@ fun InterestsScreen(
         InterestsDraftController(
             initialPersistedTopics = topicsFromInterests(
                 selectedChoices = initialDraft.selected,
-                freeLine = initialDraft.freeLine,
+                ownTopics = initialDraft.ownTopics,
                 dayLines = initialDraft.dayLines,
             ),
+            initialPersistedDayLines = dayLinesFromInterests(initialDraft.dayLines),
         )
     }
 
-    if (!hasLocalEdits && topics != hydratedTopics) {
-        val updatedDraft = draftFromTopics(topics)
+    if (!hasLocalEdits && (topics != hydratedTopics || dayLines != hydratedDayLines)) {
+        val updatedDraft = draftFromTopics(topics, dayLines)
         hydratedTopics = topics
+        hydratedDayLines = dayLines
         selected = updatedDraft.selected
-        freeLine = updatedDraft.freeLine
+        ownTopics = updatedDraft.ownTopics
         dayLineEntries = updatedDraft.dayLines.map { line -> DayLineEntry(nextDayLineId++, line) }
         draftController.lastPersistedTopics = topicsFromInterests(
             selectedChoices = updatedDraft.selected,
-            freeLine = updatedDraft.freeLine,
+            ownTopics = updatedDraft.ownTopics,
             dayLines = updatedDraft.dayLines,
         )
+        draftController.lastPersistedDayLines = dayLinesFromInterests(updatedDraft.dayLines)
     }
 
     var dayLineTypingRevision by remember { mutableIntStateOf(0) }
@@ -483,39 +612,56 @@ fun InterestsScreen(
 
     val draftTopics = topicsFromInterests(
         selectedChoices = selected,
-        freeLine = freeLine,
+        ownTopics = ownTopics,
         dayLines = dayLineEntries.map { it.text },
     )
     val currentTopics: () -> List<String> = {
         topicsFromInterests(
             selectedChoices = selected,
-            freeLine = freeLine,
+            ownTopics = ownTopics,
             dayLines = dayLineEntries.map { it.text },
         )
     }
+    val currentDayLines: () -> List<String> = {
+        dayLinesFromInterests(dayLineEntries.map { it.text })
+    }
 
     val currentOnSaveDraft by rememberUpdatedState(onSaveDraft)
+    val currentOnSaveDraftWithDayLines by rememberUpdatedState(onSaveDraftWithDayLines)
+    val currentOnSave by rememberUpdatedState(onSave)
+    val currentOnSaveWithDayLines by rememberUpdatedState(onSaveWithDayLines)
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnGenerate by rememberUpdatedState(onGenerate)
 
+    val hasDraftSaver = onSaveDraftWithDayLines != null || onSaveDraft != null
+    val buildSaver: () -> (suspend (List<String>, List<String>) -> Boolean)? = {
+        val pairSaver = currentOnSaveDraftWithDayLines
+        val legacySaver = currentOnSaveDraft
+        when {
+            pairSaver != null -> pairSaver
+            legacySaver != null -> { nextTopics, _ -> legacySaver(nextTopics) }
+            else -> null
+        }
+    }
+
     val requestSave: (InterestQuestion) -> Unit = { question ->
-        val saver = currentOnSaveDraft
+        val saver = buildSaver()
         if (saver != null) {
             scope.launch {
-                draftController.save(question, currentTopics, saver)
+                draftController.save(question, currentTopics, currentDayLines, saver)
             }
         }
     }
 
     val flushAndRun: (() -> Unit) -> Unit = { action ->
-        val saver = currentOnSaveDraft
+        val saver = buildSaver()
         if (draftController.shouldReturnImmediatelyOnBack(hasDraftSaver = saver != null)) {
             action()
         } else if (!navigationFlushInProgress && saver != null) {
             navigationFlushInProgress = true
             scope.launch {
                 try {
-                    if (draftController.flushOnBack(currentTopics, saver)) {
+                    if (draftController.flushOnBack(currentTopics, currentDayLines, saver)) {
                         action()
                     }
                 } finally {
@@ -532,10 +678,10 @@ fun InterestsScreen(
         null
     }
 
-    PlatformBackHandler(enabled = onSaveDraft != null, onBack = handleBack)
+    PlatformBackHandler(enabled = hasDraftSaver, onBack = handleBack)
 
     LaunchedEffect(dayLineTypingRevision) {
-        if (dayLineTypingRevision == 0 || currentOnSaveDraft == null) return@LaunchedEffect
+        if (dayLineTypingRevision == 0 || buildSaver() == null) return@LaunchedEffect
         delay(DAY_LINE_DEBOUNCE_MILLIS)
         requestSave(InterestQuestion.DayLines)
     }
@@ -554,31 +700,26 @@ fun InterestsScreen(
 
     val toggleChoice: (String) -> Unit = { choice ->
         hasLocalEdits = true
-        selected = if (choice in selected) selected - choice else selected + choice
+        selected = toggleChoiceIn(selected, choice)
         requestSave(InterestQuestion.Topics)
     }
 
     val addOwnTopic: (String) -> Boolean = { raw ->
-        val entry = raw.trim()
-        if (entry.isEmpty()) {
+        val updated = addOwnTopicTo(selected, ownTopics, raw)
+        if (updated == null) {
             false
         } else {
             hasLocalEdits = true
-            val knownChoice = InterestChoices.firstOrNull { it.equals(entry, ignoreCase = true) }
-            if (knownChoice != null) {
-                if (knownChoice !in selected) selected = selected + knownChoice
-            } else {
-                // One own topic until Story 5.3 stores own topics and day lines apart.
-                freeLine = entry
-            }
+            selected = updated.first
+            ownTopics = updated.second
             requestSave(InterestQuestion.Topics)
             true
         }
     }
 
-    val removeOwnTopic: () -> Unit = {
+    val removeOwnTopic: (String) -> Unit = { topic ->
         hasLocalEdits = true
-        freeLine = ""
+        ownTopics = removeOwnTopicFrom(ownTopics, topic)
         requestSave(InterestQuestion.Topics)
     }
 
@@ -594,7 +735,7 @@ fun InterestsScreen(
     val commands = if (pointer) {
         interestsCommandSource(
             selected = selected,
-            freeLine = freeLine,
+            ownTopics = ownTopics,
             onBack = handleBack,
             onToggleChoice = toggleChoice,
             onAddOwnTopic = { addOwnTopic(it) },
@@ -644,9 +785,18 @@ fun InterestsScreen(
                             shortcut = GenerateShortcut.takeIf { pointer },
                             fillWidth = widthClass == WidthClass.Compact,
                         )
-                        onSaveDraft == null -> PrimaryButton(
+                        !hasDraftSaver -> PrimaryButton(
                             text = SAVE_TOPICS,
-                            onClick = { onSave(currentTopics()) },
+                            onClick = {
+                                val nextTopics = currentTopics()
+                                val nextDayLines = currentDayLines()
+                                val pairSave = currentOnSaveWithDayLines
+                                if (pairSave != null) {
+                                    pairSave(nextTopics, nextDayLines)
+                                } else {
+                                    currentOnSave(nextTopics)
+                                }
+                            },
                             fillWidth = widthClass == WidthClass.Compact,
                         )
                     }
@@ -677,12 +827,14 @@ fun InterestsScreen(
                         onToggle = { toggleChoice(choice) },
                     )
                 }
-                if (freeLine.isNotBlank()) {
-                    RemovableChip(
-                        label = freeLine,
-                        onRemove = removeOwnTopic,
-                        removeContentDescription = removableTopicDescription(freeLine),
-                    )
+                ownTopics.forEach { topic ->
+                    key(topic) {
+                        RemovableChip(
+                            label = topic,
+                            onRemove = { removeOwnTopic(topic) },
+                            removeContentDescription = removableTopicDescription(topic),
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(Space.s4))
@@ -735,13 +887,13 @@ fun InterestsScreen(
                             dayLineEntries = dayLineEntries.map {
                                 if (it.id == entry.id) it.copy(text = updated) else it
                             }
-                            if (currentOnSaveDraft != null) {
+                            if (buildSaver() != null) {
                                 draftController.markDayLinePending()
                             }
                             dayLineTypingRevision += 1
                         },
                         onCommit = {
-                            if (currentOnSaveDraft != null) requestSave(InterestQuestion.DayLines)
+                            if (buildSaver() != null) requestSave(InterestQuestion.DayLines)
                         },
                         onRemove = {
                             hasLocalEdits = true
@@ -751,7 +903,7 @@ fun InterestsScreen(
                             } else {
                                 dayLineEntries.filterNot { it.id == entry.id }
                             }
-                            if (currentOnSaveDraft != null && (hadText || draftController.errorQ2 != null)) {
+                            if (buildSaver() != null && (hadText || draftController.errorQ2 != null)) {
                                 draftController.markDayLinePending()
                                 requestSave(InterestQuestion.DayLines)
                             }

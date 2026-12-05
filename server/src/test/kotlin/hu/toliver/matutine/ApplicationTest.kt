@@ -895,6 +895,95 @@ class ApplicationTest {
         assertEquals(edition, served)
         assertEquals(1, served.revision)
     }
+
+    @Test
+    fun settingsRoute_migratesLegacyDayLinesAndPreservesManyOwnTopicsWithEmptyDayLines() = testApplication {
+        val root = Files.createTempDirectory("matutine-settings-daylines").toFile()
+        val settingsFile = root.resolve("settings.json")
+        val legacyJson = """{"topics":["Technology","bike","Dentist at three"],"geminiKey":""}"""
+        settingsFile.writeText(legacyJson)
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(SourceList(feeds = listOf("https://example.com/rss.xml")))
+        application {
+            installTestDocuments("matutine-demo", store)
+            installServerClock(
+                zone = TimeZone.UTC,
+                generationTime = "07:00",
+                clock = { DUE },
+                readFeed = { PERSONAL_RSS },
+            )
+            module()
+        }
+
+        val initialGet = client.get("/settings") {
+            header("Authorization", "Bearer matutine-demo")
+        }
+        assertEquals(HttpStatusCode.OK, initialGet.status)
+        val initialSettings = decodeReaderSettings(initialGet.bodyAsText())
+        assertEquals(listOf("Technology", "bike", "Dentist at three"), initialSettings.topics)
+        assertEquals(listOf("Dentist at three"), initialSettings.dayLines)
+        assertEquals(legacyJson, settingsFile.readText())
+
+        val putManyOwnEmptyDayLines = client.put("/settings") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                hu.toliver.matutine.edition.encodeReaderSettings(
+                    ReaderSettings(
+                        topics = listOf("Technology", "bike", "Rust"),
+                        dayLines = emptyList(),
+                        geminiKey = "",
+                    ),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.OK, putManyOwnEmptyDayLines.status)
+        assertTrue(settingsFile.readText().contains(""""dayLines":[]"""))
+
+        val reloadedEmptyDayLines = decodeReaderSettings(
+            client.get("/settings") {
+                header("Authorization", "Bearer matutine-demo")
+            }.bodyAsText(),
+        )
+        assertEquals(listOf("Technology", "bike", "Rust"), reloadedEmptyDayLines.topics)
+        assertEquals(emptyList(), reloadedEmptyDayLines.dayLines)
+
+        val putSeparated = client.put("/settings") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                hu.toliver.matutine.edition.encodeReaderSettings(
+                    ReaderSettings(
+                        topics = listOf("bike", "ports", "Dentist at three"),
+                        dayLines = listOf("Dentist at three"),
+                        geminiKey = "",
+                    ),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.OK, putSeparated.status)
+        val separated = decodeReaderSettings(putSeparated.bodyAsText())
+        assertEquals(listOf("bike", "ports", "Dentist at three"), separated.topics)
+        assertEquals(listOf("Dentist at three"), separated.dayLines)
+
+        val regenerated = client.post("/editions/morning/regenerate") {
+            header("Authorization", "Bearer matutine-demo")
+        }
+        assertEquals(HttpStatusCode.OK, regenerated.status)
+        val afterRegen = decodeReaderSettings(settingsFile.readText())
+        assertEquals(listOf("Dentist at three"), afterRegen.dayLines)
+
+        val legacyPut = client.put("/settings") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody("""{"topics":["Science","chess","Pick up parcel"],"geminiKey":""}""")
+        }
+        assertEquals(HttpStatusCode.OK, legacyPut.status)
+        val afterLegacyPut = decodeReaderSettings(legacyPut.bodyAsText())
+        assertEquals(listOf("Science", "chess", "Pick up parcel"), afterLegacyPut.topics)
+        assertEquals(listOf("Pick up parcel"), afterLegacyPut.dayLines)
+        assertTrue(settingsFile.readText().contains(""""dayLines":["Pick up parcel"]"""))
+    }
 }
 
 private const val KIRITIMATI = "Pacific/Kiritimati"

@@ -75,6 +75,12 @@ class RemoteEditionRepository(
         local.saveTopics(topics)
     }
 
+    override fun savedDayLines(): List<String> = local.savedDayLines()
+
+    override fun saveTopics(topics: List<String>, dayLines: List<String>) {
+        local.saveTopics(topics, dayLines)
+    }
+
     override fun savedNotificationTime(): String = local.savedNotificationTime()
 
     override fun saveNotificationTime(time: String): Result<Unit> = local.saveNotificationTime(time)

@@ -247,6 +247,19 @@ fun MatutineApp(
                         screen = MatutineScreen.Edition
                     },
                     previewStories = ready?.edition?.stories.orEmpty(),
+                    dayLines = viewModel.dayLines,
+                    onSaveWithDayLines = { topics, dayLines ->
+                        if (viewModel.saveTopics(topics, dayLines)) {
+                            screen = if (current.returnToSettings) {
+                                MatutineScreen.Settings
+                            } else {
+                                MatutineScreen.Edition
+                            }
+                        }
+                    },
+                    onSaveDraftWithDayLines = { topics, dayLines ->
+                        viewModel.saveTopics(topics, dayLines)
+                    },
                 )
                 MatutineScreen.Edition -> EditionScreen(
                     state = viewModel.state,

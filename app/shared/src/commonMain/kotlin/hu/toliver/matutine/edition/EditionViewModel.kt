@@ -65,6 +65,9 @@ class EditionViewModel(
     var topics by mutableStateOf<List<String>>(emptyList())
         private set
 
+    var dayLines by mutableStateOf<List<String>>(emptyList())
+        private set
+
     var notificationTime by mutableStateOf(DEFAULT_NOTIFICATION_TIME)
         private set
 
@@ -114,6 +117,7 @@ class EditionViewModel(
         calDavUrl = calDavUrlBaseline
         calDavUsername = calDavUsernameBaseline
         topics = runCatching { repository.savedTopics() }.getOrDefault(emptyList())
+        dayLines = runCatching { repository.savedDayLines() }.getOrDefault(emptyList())
         notificationTimeBaseline = runCatching { repository.savedNotificationTime() }.getOrDefault(DEFAULT_NOTIFICATION_TIME)
         notificationTime = notificationTimeBaseline
         notificationBodyBaseline = runCatching { repository.savedNotificationBody() }.getOrDefault(EDITION_READY_NOTIFICATION_BODY)
@@ -243,6 +247,14 @@ class EditionViewModel(
         runCatching {
             repository.saveTopics(values)
             topics = repository.savedTopics()
+            dayLines = repository.savedDayLines()
+        }.isSuccess
+
+    fun saveTopics(values: List<String>, dayLines: List<String>): Boolean =
+        runCatching {
+            repository.saveTopics(values, dayLines)
+            topics = repository.savedTopics()
+            this.dayLines = repository.savedDayLines()
         }.isSuccess
 
     fun generate() {

@@ -217,7 +217,7 @@ fun ServerPaperApp(
                         onSave = { topics ->
                             scope.launch {
                                 if (admin.saveTopics(topics)) {
-                                    adminTopics = topics
+                                    adminTopics = admin.topics
                                     screen = WebPaperScreen.Admin
                                 }
                             }
@@ -225,11 +225,25 @@ fun ServerPaperApp(
                         onBack = { screen = WebPaperScreen.Admin },
                         onSaveDraft = { topics ->
                             val ok = admin.saveTopics(topics)
-                            if (ok) adminTopics = topics
+                            if (ok) adminTopics = admin.topics
                             ok
                         },
                         onGenerate = generateFromAdmin,
                         previewStories = paper.stories,
+                        dayLines = admin.dayLines,
+                        onSaveWithDayLines = { topics, dayLines ->
+                            scope.launch {
+                                if (admin.saveTopics(topics, dayLines)) {
+                                    adminTopics = admin.topics
+                                    screen = WebPaperScreen.Admin
+                                }
+                            }
+                        },
+                        onSaveDraftWithDayLines = { topics, dayLines ->
+                            val ok = admin.saveTopics(topics, dayLines)
+                            if (ok) adminTopics = admin.topics
+                            ok
+                        },
                     )
                 }
             }
