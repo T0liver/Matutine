@@ -43,6 +43,7 @@ import hu.toliver.matutine.settings.readDeviceServerLink
 import hu.toliver.matutine.settings.showsAndroidPaperCustomization
 import hu.toliver.matutine.settings.showsNotificationTimeRow
 import hu.toliver.matutine.settings.showsServerLinkSettings
+import hu.toliver.matutine.settings.showsThemePicker
 import hu.toliver.matutine.settings.writeDeviceServerLink
 import hu.toliver.matutine.store.FileEditionStore
 import hu.toliver.matutine.ui.components.shell.PlatformBackHandler
@@ -149,13 +150,11 @@ fun MatutineApp(
     val calendarPermissionOff = rememberCalendarPermissionOff()
     val ready = viewModel.state as? EditionUiState.Ready
     val paperSettings = showsAndroidPaperCustomization()
+    val themePicker = showsThemePicker()
     val settingsVisibility = phoneSettingsVisibility(serverLink != null)
     val goBack: () -> Unit = { screen.backTarget()?.let { screen = it } }
     PlatformBackHandler(enabled = screen.backTarget() != null, onBack = goBack)
-    // Settings still paints the fixed Newsprint paper, light in either theme, so it takes the Light
-    // theme (and dark system-bar icons) until it is restyled.
-    val legacyPaper = screen is MatutineScreen.Settings
-    MatutineTheme(if (legacyPaper) ThemeMode.Light else ThemeMode.fromId(viewModel.editionTheme)) {
+    MatutineTheme(ThemeMode.fromId(viewModel.editionTheme)) {
         Box(modifier = Modifier.fillMaxSize()) {
             when (val current = screen) {
                 MatutineScreen.Settings -> SettingsScreen(
@@ -191,10 +190,11 @@ fun MatutineApp(
                     notificationBody = if (paperSettings) viewModel.notificationBody else null,
                     onNotificationBodyChange = if (paperSettings) viewModel::updateNotificationBody else null,
                     onSaveNotificationBody = if (paperSettings) viewModel::saveNotificationBody else null,
-                    editionThemeId = if (paperSettings) viewModel.editionTheme else null,
-                    onEditionThemeSelect = if (paperSettings) viewModel::saveEditionTheme else null,
+                    editionThemeId = if (themePicker) viewModel.editionTheme else null,
+                    onEditionThemeSelect = if (themePicker) viewModel::saveEditionTheme else null,
                     editionLayoutId = if (paperSettings) viewModel.editionLayout else null,
                     onEditionLayoutSelect = if (paperSettings) viewModel::saveEditionLayout else null,
+                    showThemePicker = themePicker,
                     showServerLink = showsServerLinkSettings(),
                     serverBaseUrl = serverBaseUrl,
                     onServerBaseUrlChange = {
