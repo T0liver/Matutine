@@ -1999,6 +1999,221 @@ class LocalEditionRepositoryTest {
         assertFalse(edition.sourceNotes.contains(CALDAV_DIDNT_LOAD))
         assertEquals(listOf("https://example.com/rss.xml"), repo.savedFeedUrls())
     }
+
+    @Test
+    fun generate_pausedSource_isNotReadAndAddsNoNote() = runTest {
+        val reads = mutableListOf<String>()
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf(
+                    "https://example.com/paused.xml",
+                    "https://example.com/rss.xml",
+                ),
+                feedEntries = listOf(
+                    SourceEntry("https://example.com/paused.xml", weight = SourceWeight.More, on = false),
+                    SourceEntry("https://example.com/rss.xml", weight = SourceWeight.Less),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                reads += url
+                if (url.contains("paused")) error("paused source was read")
+                PERSONAL_RSS
+            },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(listOf("https://example.com/rss.xml"), reads)
+        assertTrue(edition.sourceNotes.isEmpty())
+        assertEquals(listOf("Markets open higher", "Port reopens"), edition.stories.map { it.headline })
+    }
+
+    @Test
+    fun newEditionNow_pausedSource_isNotReadAndAddsNoNote() = runTest {
+        val reads = mutableListOf<String>()
+        val morning = SampleGenerator.forDay(sampleDay).copy(isSample = false)
+        val store = FakeStore(
+            morning = morning,
+            sourceList = SourceList(
+                feeds = listOf(
+                    "https://example.com/paused.xml",
+                    "https://example.com/rss.xml",
+                ),
+                feedEntries = listOf(
+                    SourceEntry("https://example.com/paused.xml", on = false),
+                    SourceEntry("https://example.com/rss.xml"),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                reads += url
+                if (url.contains("paused")) error("paused source was read")
+                PERSONAL_RSS
+            },
+        )
+
+        val extra = repo.newEditionNow().getOrThrow()
+
+        assertEquals(listOf("https://example.com/rss.xml"), reads)
+        assertTrue(extra.sourceNotes.isEmpty())
+        assertEquals(EditionRole.extra, extra.role)
+        assertEquals(morning, store.loadMorningEdition(sampleDay.toDayKey()))
+    }
+
+    @Test
+    fun generate_allPausedSources_failsWithoutReading() = runTest {
+        var reads = 0
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf("https://example.com/paused.xml"),
+                feedEntries = listOf(SourceEntry("https://example.com/paused.xml", on = false)),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = {
+                reads += 1
+                PERSONAL_RSS
+            },
+        )
+
+        val result = repo.generateToday()
+
+        assertTrue(result.isFailure)
+        assertEquals(FEED_DIDNT_LOAD, result.exceptionOrNull()?.message)
+        assertEquals(0, reads)
+        assertNull(store.saved)
+    }
+
+    @Test
+    fun generate_failureBesidePaused_notesOnlyTheFailure() = runTest {
+        val reads = mutableListOf<String>()
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf(
+                    "https://example.com/paused.xml",
+                    "https://example.com/bad.xml",
+                    "https://example.com/rss.xml",
+                ),
+                feedEntries = listOf(
+                    SourceEntry("https://example.com/paused.xml", on = false),
+                    SourceEntry("https://example.com/bad.xml"),
+                    SourceEntry("https://example.com/rss.xml"),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                reads += url
+                if (url.contains("bad")) NOT_A_FEED else PERSONAL_RSS
+            },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(
+            listOf("https://example.com/bad.xml", "https://example.com/rss.xml"),
+            reads,
+        )
+        assertEquals(listOf(FEED_DIDNT_LOAD), edition.sourceNotes)
+        assertEquals(listOf("Markets open higher", "Port reopens"), edition.stories.map { it.headline })
+    }
+
+    @Test
+    fun generate_onlyPausedAndFailing_errorsWithoutReadingThePausedSource() = runTest {
+        val reads = mutableListOf<String>()
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf(
+                    "https://example.com/paused.xml",
+                    "https://example.com/bad.xml",
+                ),
+                feedEntries = listOf(
+                    SourceEntry("https://example.com/paused.xml", on = false),
+                    SourceEntry("https://example.com/bad.xml"),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                reads += url
+                NOT_A_FEED
+            },
+        )
+
+        val result = repo.generateToday()
+
+        assertTrue(result.isFailure)
+        assertEquals(FEED_DIDNT_LOAD, result.exceptionOrNull()?.message)
+        assertEquals(listOf("https://example.com/bad.xml"), reads)
+        assertNull(store.saved)
+    }
+
+    @Test
+    fun generate_lessWeight_capsABusyFeedAndStillRanksByTopic() = runTest {
+        val store = FakeStore(
+            settings = ReaderSettings(topics = listOf("rust")),
+            sourceList = SourceList(
+                feeds = listOf(
+                    "https://example.com/busy.xml",
+                    "https://example.com/quiet.xml",
+                ),
+                feedEntries = listOf(
+                    SourceEntry("https://example.com/busy.xml", weight = SourceWeight.Less),
+                    SourceEntry("https://example.com/quiet.xml", weight = SourceWeight.More),
+                ),
+            ),
+        )
+        val busy = rssChannel(
+            "Busy",
+            listOf("Alpha", "Beta", "Gamma rust", "Delta"),
+        )
+        val quiet = rssChannel("Quiet", listOf("Harbour notice"))
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url -> if (url.contains("busy")) busy else quiet },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(
+            listOf("Gamma rust", "Alpha", "Harbour notice"),
+            edition.stories.map { it.headline },
+        )
+        assertEquals(
+            listOf(StoryRank.lead, StoryRank.secondary, StoryRank.note),
+            edition.stories.map { it.rank },
+        )
+        assertTrue(edition.sourceNotes.isEmpty())
+    }
+}
+
+private fun rssChannel(source: String, titles: List<String>): String = buildString {
+    append("""<?xml version="1.0"?><rss version="2.0"><channel><title>""")
+    append(source)
+    append("</title>")
+    titles.forEachIndexed { index, title ->
+        append("<item><title>")
+        append(title)
+        append("</title><link>https://example.com/")
+        append(source)
+        append(index)
+        append("</link><description>Deck.</description></item>")
+    }
+    append("</channel></rss>")
 }
 
 private class SourceProbe {

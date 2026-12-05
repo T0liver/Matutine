@@ -1,5 +1,6 @@
 package hu.toliver.matutine.edition
 
+import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
@@ -16,6 +17,7 @@ data class FeedItem(
     val headline: String,
     val deck: String,
     val sourceUrl: String,
+    val published: Instant? = null,
 )
 
 fun parseFeedDocument(document: String): List<FeedItem> {
@@ -40,6 +42,8 @@ internal fun parseRss(document: String): List<FeedItem> {
             headline = tagText(body, "title"),
             deck = tagText(body, "description"),
             sourceUrl = tagText(body, "link"),
+            published = parseFeedPublished(itemDate(body, "pubDate"))
+                ?: parseFeedPublished(itemDate(body, "date")),
         )
     }.filter { it.headline.isNotBlank() }
 }
@@ -56,6 +60,8 @@ internal fun parseAtom(document: String): List<FeedItem> {
             headline = tagText(body, "title"),
             deck = tagText(body, "summary").ifBlank { tagText(body, "content") },
             sourceUrl = atomLink(body),
+            published = parseFeedPublished(itemDate(body, "published"))
+                ?: parseFeedPublished(itemDate(body, "updated")),
         )
     }.filter { it.headline.isNotBlank() }
 }
@@ -209,6 +215,81 @@ internal fun formatIcsTime(raw: String): String {
 private fun tagText(xml: String, tag: String): String {
     val match = Regex("<$tag\\b[^>]*>([\\s\\S]*?)</$tag>", RegexOption.IGNORE_CASE).find(xml) ?: return ""
     return unescapeXml(unwrapCdata(match.groupValues[1].trim()))
+}
+
+/**
+ * Item date, including a namespace prefix (`dc:date`, `atom:published`).
+ * A missing tag is an empty string, which [parseFeedPublished] treats as no date.
+ */
+private fun itemDate(xml: String, localName: String): String {
+    val match = Regex(
+        "<(?:[\\w.-]+:)?$localName\\b[^>]*>([\\s\\S]*?)</(?:[\\w.-]+:)?$localName>",
+        RegexOption.IGNORE_CASE,
+    ).find(xml) ?: return ""
+    return unescapeXml(unwrapCdata(match.groupValues[1].trim()))
+}
+
+/**
+ * RSS `pubDate` (RFC 822) or an Atom / ISO-8601 timestamp.
+ * Unreadable text is no date, so those items keep source order.
+ */
+internal fun parseFeedPublished(raw: String): Instant? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    parseIsoInstant(text)?.let { return it }
+    val colonOffset = Regex("""([+-]\d{2})(\d{2})$""").replace(text) { "${it.groupValues[1]}:${it.groupValues[2]}" }
+    if (colonOffset != text) parseIsoInstant(colonOffset)?.let { return it }
+    if (Regex("""\d{4}-\d{2}-\d{2}""").matches(text)) {
+        parseIsoInstant("${text}T00:00:00Z")?.let { return it }
+    }
+    return parseRfc822Instant(text)
+}
+
+private fun parseIsoInstant(text: String): Instant? = runCatching { Instant.parse(text) }.getOrNull()
+
+private val rfc822Published = Regex(
+    """^(?:[A-Za-z]{3},?\s+)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?\s*(.*)$""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val rfc822Months = listOf(
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+)
+
+private fun parseRfc822Instant(raw: String): Instant? {
+    val match = rfc822Published.matchEntire(raw.trim()) ?: return null
+    val day = match.groupValues[1].toIntOrNull() ?: return null
+    val month = rfc822Months.indexOf(match.groupValues[2].lowercase()).takeIf { it >= 0 }?.plus(1) ?: return null
+    val year = match.groupValues[3].toIntOrNull() ?: return null
+    val hour = match.groupValues[4].toIntOrNull() ?: return null
+    val minute = match.groupValues[5].toIntOrNull() ?: return null
+    val second = match.groupValues[6].toIntOrNull() ?: 0
+    if (day !in 1..31 || hour !in 0..23 || minute !in 0..59 || second !in 0..59) return null
+    val local = try {
+        LocalDateTime(year, month, day, hour, minute, second)
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    val offsetSeconds = rfc822OffsetSeconds(match.groupValues[7].trim()) ?: return null
+    return Instant.fromEpochSeconds(local.toInstant(TimeZone.UTC).epochSeconds - offsetSeconds)
+}
+
+private fun rfc822OffsetSeconds(zone: String): Long? {
+    if (
+        zone.isEmpty() ||
+        zone.equals("GMT", ignoreCase = true) ||
+        zone.equals("UTC", ignoreCase = true) ||
+        zone.equals("UT", ignoreCase = true) ||
+        zone.equals("Z", ignoreCase = true)
+    ) {
+        return 0L
+    }
+    val match = Regex("""^([+-])(\d{2}):?(\d{2})$""").matchEntire(zone) ?: return null
+    val hours = match.groupValues[2].toIntOrNull() ?: return null
+    val minutes = match.groupValues[3].toIntOrNull() ?: return null
+    if (hours > 23 || minutes > 59) return null
+    val sign = if (match.groupValues[1] == "-") -1 else 1
+    return sign * (hours * 3600L + minutes * 60L)
 }
 
 private fun atomLink(xml: String): String {

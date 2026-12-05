@@ -347,14 +347,8 @@ class LocalEditionRepository(
     private suspend fun writeGeneratedToday(date: LocalDate, replaceExisting: Boolean): Edition {
         val kept = if (replaceExisting) null else store.loadMorningEdition(date.toDayKey())
         if (kept != null) return kept
-        val list = store.readSourceList()
-        if (list == null || list.feeds.isEmpty()) {
-            error(FEED_DIDNT_LOAD)
-        }
-        val parsed = list.feeds.map { url ->
-            runCatching { parseFeedDocument(readDocument(url)) }
-        }
-        if (parsed.none { it.isSuccess }) error(FEED_DIDNT_LOAD)
+        val list = store.readSourceList() ?: error(FEED_DIDNT_LOAD)
+        val feeds = readActiveFeeds(list)
         val arrived = if (replaceExisting) null else store.loadMorningEdition(date.toDayKey())
         if (arrived != null) return arrived
         recordDeviceCalendar(date)
@@ -372,10 +366,11 @@ class LocalEditionRepository(
         if (!replaceExisting && existing != null) return existing
         val edition = EditionGenerator.fromFeedResults(
             date = date,
-            parsed = parsed,
+            parsed = feeds.parsed,
             existing = existing,
             topics = store.readSettings()?.topics.orEmpty(),
             events = events,
+            weights = feeds.weights,
         )
         val noted = if (calDav.notes.isEmpty()) {
             edition
@@ -399,12 +394,8 @@ class LocalEditionRepository(
         val date = today()
         val dayKey = date.toDayKey()
         if (store.loadMorningEdition(dayKey) == null) error(MORNING_EDITION_NOT_READY)
-        val list = store.readSourceList()
-        if (list == null || list.feeds.isEmpty()) error(FEED_DIDNT_LOAD)
-        val parsed = list.feeds.map { url ->
-            runCatching { parseFeedDocument(readDocument(url)) }
-        }
-        if (parsed.none { it.isSuccess }) error(FEED_DIDNT_LOAD)
+        val list = store.readSourceList() ?: error(FEED_DIDNT_LOAD)
+        val feeds = readActiveFeeds(list)
         recordDeviceCalendar(date)
         val calDav = readCalDavOccurrences()
         val events = editionEventsFrom(
@@ -418,10 +409,11 @@ class LocalEditionRepository(
         )
         val edition = EditionGenerator.fromFeedResults(
             date = date,
-            parsed = parsed,
+            parsed = feeds.parsed,
             existing = null,
             topics = store.readSettings()?.topics.orEmpty(),
             events = events,
+            weights = feeds.weights,
         )
         val noted = if (calDav.notes.isEmpty()) {
             edition
@@ -515,6 +507,25 @@ class LocalEditionRepository(
                     emptyList()
                 }
             }
+
+    private data class ActiveFeeds(
+        val parsed: List<Result<List<FeedItem>>>,
+        val weights: List<SourceWeight>,
+    )
+
+    /**
+     * Reads sources that are switched on. A paused source is not fetched and is not a failure.
+     * [ActiveFeeds.weights] lines up with [ActiveFeeds.parsed], including failed reads.
+     */
+    private suspend fun readActiveFeeds(list: SourceList): ActiveFeeds {
+        val active = list.resolvedFeedEntries().filter { it.on }
+        if (active.isEmpty()) error(FEED_DIDNT_LOAD)
+        val parsed = active.map { entry ->
+            runCatching { parseFeedDocument(readDocument(entry.address)) }
+        }
+        if (parsed.none { it.isSuccess }) error(FEED_DIDNT_LOAD)
+        return ActiveFeeds(parsed = parsed, weights = active.map { it.weight })
+    }
 
     private suspend fun readDocument(url: String): String =
         try {
