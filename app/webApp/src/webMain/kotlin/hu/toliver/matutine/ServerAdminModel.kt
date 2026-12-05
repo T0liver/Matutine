@@ -10,7 +10,9 @@ import hu.toliver.matutine.edition.Edition
 import hu.toliver.matutine.edition.FEED_DIDNT_LOAD
 import hu.toliver.matutine.edition.ReaderSettings
 import hu.toliver.matutine.edition.ServerProcessConfig
+import hu.toliver.matutine.edition.SourceEntry
 import hu.toliver.matutine.edition.SourceList
+import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.edition.decodeCalDavAccount
 import hu.toliver.matutine.edition.decodeEdition
 import hu.toliver.matutine.edition.decodeReaderSettings
@@ -20,6 +22,8 @@ import hu.toliver.matutine.edition.encodeCalDavAccount
 import hu.toliver.matutine.edition.encodeReaderSettings
 import hu.toliver.matutine.edition.encodeServerProcessConfig
 import hu.toliver.matutine.edition.encodeSourceList
+import hu.toliver.matutine.edition.resolvedCalendarEntries
+import hu.toliver.matutine.edition.resolvedFeedEntries
 import hu.toliver.matutine.edition.retainDayLinesInTopics
 
 class ServerAdminModel(
@@ -27,9 +31,13 @@ class ServerAdminModel(
 ) {
     var feedUrls by mutableStateOf<List<String>>(listOf(""))
         private set
+    var feedEntries by mutableStateOf<List<SourceEntry>>(listOf(SourceEntry("")))
+        private set
     var feedFieldError by mutableStateOf<String?>(null)
         private set
     var calendarUrl by mutableStateOf("")
+        private set
+    var calendarEntry by mutableStateOf(SourceEntry(""))
         private set
     var calendarFieldError by mutableStateOf<String?>(null)
         private set
@@ -64,10 +72,10 @@ class ServerAdminModel(
 
     private var loadedSettings = ReaderSettings()
     private var loadedOnce = false
-    private var feedBaseline = emptyList<String>()
+    private var feedBaselineEntries = emptyList<SourceEntry>()
     private var sourcesLoaded = false
     private var savingFeeds = false
-    private var calendarBaseline = ""
+    private var calendarBaselineEntry = SourceEntry("")
     private var calDavUrlBaseline = ""
     private var calDavUsernameBaseline = ""
     private var calDavPasswordBaseline = ""
@@ -85,16 +93,16 @@ class ServerAdminModel(
             val sources = apiGet("/sources", bearerToken)
             if (sources.status == 200) {
                 val list = decodeSourceList(sources.body)
-                feedBaseline = nonBlank(list.feeds)
-                calendarBaseline = list.calendars.firstOrNull().orEmpty()
+                feedBaselineEntries = present(list.resolvedFeedEntries())
+                calendarBaselineEntry = present(list.resolvedCalendarEntries()).firstOrNull() ?: SourceEntry("")
                 sourcesLoaded = true
             } else if (sources.status == 404) {
-                feedBaseline = emptyList()
-                calendarBaseline = ""
+                feedBaselineEntries = emptyList()
+                calendarBaselineEntry = SourceEntry("")
                 sourcesLoaded = true
             }
-            feedUrls = rowsFor(feedBaseline)
-            calendarUrl = calendarBaseline
+            setFeedRows(feedBaselineEntries)
+            setCalendar(calendarBaselineEntry)
             val calDav = apiGet("/caldav", bearerToken)
             if (calDav.status == 200) {
                 val account = decodeCalDavAccount(calDav.body)
@@ -120,19 +128,43 @@ class ServerAdminModel(
     }
 
     fun updateFeedUrl(index: Int, value: String) {
-        val rows = feedUrls
+        val rows = feedEntries
         if (index !in rows.indices) return
-        if (rows[index] != value) feedFieldError = null
-        feedUrls = rows.toMutableList().also { it[index] = value }
+        if (rows[index].address != value) feedFieldError = null
+        updateFeed(index) { it.copy(address = value) }
+    }
+
+    fun updateFeedName(index: Int, name: String) {
+        updateFeed(index) { it.copy(name = name) }
+    }
+
+    fun updateFeedWeight(index: Int, weight: SourceWeight) {
+        updateFeed(index) { it.copy(weight = weight) }
+    }
+
+    fun updateFeedOn(index: Int, on: Boolean) {
+        updateFeed(index) { it.copy(on = on) }
     }
 
     fun addFeed() {
-        feedUrls = feedUrls + ""
+        setFeedRows(feedEntries + SourceEntry(""))
     }
 
     fun updateCalendarUrl(value: String) {
         if (value != calendarUrl) calendarFieldError = null
-        calendarUrl = value
+        setCalendar(calendarEntry.copy(address = value))
+    }
+
+    fun updateCalendarName(name: String) {
+        setCalendar(calendarEntry.copy(name = name))
+    }
+
+    fun updateCalendarWeight(weight: SourceWeight) {
+        setCalendar(calendarEntry.copy(weight = weight))
+    }
+
+    fun updateCalendarOn(on: Boolean) {
+        setCalendar(calendarEntry.copy(on = on))
     }
 
     fun updateCalDavUrl(value: String) {
@@ -168,31 +200,42 @@ class ServerAdminModel(
     }
 
     suspend fun saveFeed() {
-        persistFeeds(nonBlank(feedUrls))
+        persistFeeds(present(feedEntries))
     }
 
     suspend fun removeFeed(index: Int) {
-        if (index !in feedUrls.indices) return
-        val next = feedUrls.toMutableList().also { it.removeAt(index) }
-        val remaining = nonBlank(next)
-        if (remaining == feedBaseline) {
-            feedUrls = if (next.isEmpty()) listOf("") else next
+        if (index !in feedEntries.indices) return
+        val next = feedEntries.toMutableList().also { it.removeAt(index) }
+        val remaining = present(next)
+        if (remaining == feedBaselineEntries) {
+            setFeedRows(next)
             return
         }
-        val typed = feedUrls
-        if (!persistFeeds(remaining)) feedUrls = typed
+        val typed = feedEntries
+        if (!persistFeeds(remaining)) setFeedRows(typed)
     }
 
     suspend fun saveCalendar() {
         if (!sourcesLoaded || savingFeeds) return
-        val typed = calendarUrl.trim()
-        val existing = SourceList(feeds = feedBaseline, calendars = listOf(typed))
-        val response = apiPut("/sources", bearerToken, encodeSourceList(existing))
+        val typed = calendarEntry.copy(address = calendarEntry.address.trim(), name = calendarEntry.name.trim())
+        val feeds = feedBaselineEntries
+        val response = apiPut(
+            "/sources",
+            bearerToken,
+            encodeSourceList(
+                SourceList(
+                    feeds = feeds.map { it.address },
+                    feedEntries = feeds,
+                    calendars = listOf(typed.address),
+                    calendarEntries = listOf(typed),
+                ),
+            ),
+        )
         if (response.status == 200) {
-            calendarBaseline = typed
-            calendarUrl = calendarBaseline
+            calendarBaselineEntry = typed
+            setCalendar(typed)
             calendarFieldError = null
-        } else if (calendarUrl == typed) {
+        } else if (calendarUrl == typed.address) {
             calendarFieldError = CALENDAR_LINK_DIDNT_OPEN
         }
     }
@@ -306,8 +349,16 @@ class ServerAdminModel(
     suspend fun generateEdition(): Edition? {
         generating = true
         return try {
-            if (nonBlank(feedUrls) != feedBaseline) saveFeed()
-            if (calendarUrl.trim() != calendarBaseline) saveCalendar()
+            if (present(feedEntries) != feedBaselineEntries) saveFeed()
+            val typedCalendar = calendarEntry.copy(
+                address = calendarEntry.address.trim(),
+                name = calendarEntry.name.trim(),
+            )
+            val baselineCalendar = calendarBaselineEntry.copy(
+                address = calendarBaselineEntry.address.trim(),
+                name = calendarBaselineEntry.name.trim(),
+            )
+            if (typedCalendar != baselineCalendar) saveCalendar()
             if (calDavDirty()) saveCalDav()
             val response = apiPost("/editions/morning/regenerate", bearerToken)
             if (response.status == 200) decodeEdition(response.body) else null
@@ -316,15 +367,24 @@ class ServerAdminModel(
         }
     }
 
-    private suspend fun persistFeeds(feeds: List<String>): Boolean {
+    private suspend fun persistFeeds(feeds: List<SourceEntry>): Boolean {
         if (!sourcesLoaded || savingFeeds) return false
         savingFeeds = true
         try {
-            val response = apiPut("/sources", bearerToken, encodeSourceList(SourceList(feeds = feeds)))
+            val response = apiPut(
+                "/sources",
+                bearerToken,
+                encodeSourceList(
+                    SourceList(
+                        feeds = feeds.map { it.address },
+                        feedEntries = feeds,
+                    ),
+                ),
+            )
             if (response.status == 200) {
-                val saved = nonBlank(decodeSourceList(response.body).feeds)
-                feedBaseline = saved
-                feedUrls = rowsFor(saved)
+                val saved = present(decodeSourceList(response.body).resolvedFeedEntries())
+                feedBaselineEntries = saved
+                setFeedRows(saved)
                 feedFieldError = null
                 return true
             }
@@ -335,11 +395,29 @@ class ServerAdminModel(
         }
     }
 
-    private fun nonBlank(urls: List<String>): List<String> =
-        urls.map { it.trim() }.filter { it.isNotEmpty() }
+    private fun updateFeed(index: Int, transform: (SourceEntry) -> SourceEntry) {
+        val rows = feedEntries
+        if (index !in rows.indices) return
+        val next = rows.toMutableList()
+        next[index] = transform(next[index])
+        setFeedRows(next)
+    }
 
-    private fun rowsFor(feeds: List<String>): List<String> =
-        feeds.ifEmpty { listOf("") }
+    private fun setFeedRows(entries: List<SourceEntry>) {
+        val rows = if (entries.isEmpty()) listOf(SourceEntry("")) else entries
+        feedEntries = rows
+        feedUrls = rows.map { it.address }
+    }
+
+    private fun setCalendar(entry: SourceEntry) {
+        calendarEntry = entry
+        calendarUrl = entry.address
+    }
+
+    private fun present(entries: List<SourceEntry>): List<SourceEntry> =
+        entries.map { entry ->
+            entry.copy(address = entry.address.trim(), name = entry.name.trim())
+        }.filter { it.address.isNotEmpty() }
 
     private fun calDavDirty(): Boolean =
         calDavUrl.trim() != calDavUrlBaseline ||

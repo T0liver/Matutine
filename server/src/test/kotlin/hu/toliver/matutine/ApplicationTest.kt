@@ -12,7 +12,9 @@ import hu.toliver.matutine.edition.FEED_DIDNT_LOAD
 import hu.toliver.matutine.edition.MORNING_EDITION_NOT_READY
 import hu.toliver.matutine.edition.GEMINI_GENERATE_URL
 import hu.toliver.matutine.edition.ReaderSettings
+import hu.toliver.matutine.edition.SourceEntry
 import hu.toliver.matutine.edition.SourceList
+import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.edition.StoryRank
 import hu.toliver.matutine.edition.EditionRepository
 import hu.toliver.matutine.edition.RemoteEditionRepository
@@ -761,6 +763,233 @@ class ApplicationTest {
         assertFalse(root.resolve("editions").exists())
         assertEquals(caldavBefore, root.resolve("caldav.json").readText())
         assertEquals(emptyList(), store.readSourceList()?.feeds)
+    }
+
+    @Test
+    fun getSources_readsAPlainListAndReturnsEntries() = testApplication {
+        val root = Files.createTempDirectory("matutine-plain-get").toFile()
+        val legacy = """{"id":"sources","revision":4,"feeds":["https://example.com/rss.xml"],"calendars":["https://example.com/cal.ics"]}"""
+        root.resolve("sources.json").writeText(legacy)
+        application {
+            installTestDocuments("matutine-demo", DataDirectoryStore(root.absolutePath))
+            module()
+        }
+        val response = client.get("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"address\""))
+        val list = decodeSourceList(body)
+        assertEquals(
+            listOf(SourceEntry("https://example.com/rss.xml")),
+            list.feedEntries,
+        )
+        assertEquals(
+            listOf(SourceEntry("https://example.com/cal.ics")),
+            list.calendarEntries,
+        )
+        assertEquals(SourceWeight.Normal, list.feedEntries.single().weight)
+        assertTrue(list.feedEntries.single().on)
+        assertEquals(legacy, root.resolve("sources.json").readText())
+    }
+
+    @Test
+    fun putSources_plainListKeepsStoredFieldsAndWritesEntries() = testApplication {
+        val root = Files.createTempDirectory("matutine-plain-put").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(
+            SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/rss.xml"),
+                feedEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/rss.xml",
+                        name = "Wire",
+                        weight = SourceWeight.Less,
+                        on = false,
+                    ),
+                ),
+                calendars = listOf("https://example.com/cal.ics"),
+                calendarEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/cal.ics",
+                        name = "Desk",
+                        weight = SourceWeight.More,
+                        on = true,
+                    ),
+                ),
+            ),
+        )
+        store.writeCalDavAccount(CalDavAccount("https://cal.example/dav", "o", "secret"))
+        val caldavBefore = root.resolve("caldav.json").readText()
+        application {
+            installTestDocuments("matutine-demo", store)
+            installServerClock(
+                zone = TimeZone.UTC,
+                generationTime = "07:00",
+                clock = { BEFORE },
+                readFeed = { url ->
+                    when {
+                        url.endsWith("atom.xml") -> PERSONAL_RSS
+                        url.endsWith("cal.ics") -> "BEGIN:VCALENDAR"
+                        else -> error("refetched")
+                    }
+                },
+            )
+            module()
+        }
+        val response = client.put("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                """{"feeds":["https://example.com/rss.xml","https://example.com/atom.xml"],"calendars":["https://example.com/cal.ics"]}""",
+            )
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val body = response.bodyAsText()
+        assertTrue(body.contains("\"address\""))
+        val list = decodeSourceList(body)
+        assertEquals(
+            listOf(
+                SourceEntry(
+                    address = "https://example.com/rss.xml",
+                    name = "Wire",
+                    weight = SourceWeight.Less,
+                    on = false,
+                ),
+                SourceEntry("https://example.com/atom.xml"),
+            ),
+            list.feedEntries,
+        )
+        assertEquals(
+            SourceEntry(
+                address = "https://example.com/cal.ics",
+                name = "Desk",
+                weight = SourceWeight.More,
+                on = true,
+            ),
+            list.calendarEntries.single(),
+        )
+        assertEquals(list, decodeSourceList(root.resolve("sources.json").readText()))
+        assertTrue(root.resolve("sources.json").readText().contains("\"address\""))
+        assertEquals(caldavBefore, root.resolve("caldav.json").readText())
+    }
+
+    @Test
+    fun putSources_writesNameWeightAndSwitch() = testApplication {
+        val root = Files.createTempDirectory("matutine-entry-put").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(
+            SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/rss.xml"),
+                feedEntries = listOf(SourceEntry("https://example.com/rss.xml", name = "Wire")),
+                calendars = listOf("https://example.com/cal.ics"),
+                calendarEntries = listOf(SourceEntry("https://example.com/cal.ics", name = "Desk")),
+            ),
+        )
+        store.writeCalDavAccount(CalDavAccount("https://cal.example/dav", "o", "secret"))
+        val caldavBefore = root.resolve("caldav.json").readText()
+        application {
+            installTestDocuments("matutine-demo", store)
+            installServerClock(
+                zone = TimeZone.UTC,
+                generationTime = "07:00",
+                clock = { BEFORE },
+                readFeed = { url ->
+                    if (url.endsWith("cal.ics")) "BEGIN:VCALENDAR" else error("refetched")
+                },
+            )
+            module()
+        }
+        val response = client.put("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                """{"feeds":[{"address":" https://example.com/rss.xml ","name":" Markets ","weight":"More","on":true}],"calendars":[{"address":"https://example.com/cal.ics","name":"Home","weight":"Less","on":false}]}""",
+            )
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val list = decodeSourceList(response.bodyAsText())
+        assertEquals(
+            SourceEntry(
+                address = "https://example.com/rss.xml",
+                name = "Markets",
+                weight = SourceWeight.More,
+                on = true,
+            ),
+            list.feedEntries.single(),
+        )
+        assertEquals(
+            SourceEntry(
+                address = "https://example.com/cal.ics",
+                name = "Home",
+                weight = SourceWeight.Less,
+                on = false,
+            ),
+            list.calendarEntries.single(),
+        )
+        assertEquals(3, list.revision)
+        assertEquals(list, decodeSourceList(root.resolve("sources.json").readText()))
+        assertEquals(caldavBefore, root.resolve("caldav.json").readText())
+    }
+
+    @Test
+    fun putSources_badEntryKeepsStoredFields() = testApplication {
+        val root = Files.createTempDirectory("matutine-bad-entry").toFile()
+        val store = DataDirectoryStore(root.absolutePath)
+        store.writeSourceList(
+            SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/rss.xml"),
+                feedEntries = listOf(
+                    SourceEntry(
+                        address = "https://example.com/rss.xml",
+                        name = "Wire",
+                        weight = SourceWeight.Less,
+                        on = false,
+                    ),
+                ),
+            ),
+        )
+        application {
+            installTestDocuments("matutine-demo", store)
+            installServerClock(
+                zone = TimeZone.UTC,
+                generationTime = "07:00",
+                clock = { BEFORE },
+                readFeed = { "<html></html>" },
+            )
+            module()
+        }
+        val before = root.resolve("sources.json").readText()
+        val response = client.put("/sources") {
+            header("Authorization", "Bearer matutine-demo")
+            header("Content-Type", "application/json")
+            setBody(
+                encodeSourceList(
+                    SourceList(
+                        feeds = listOf("https://example.com/rss.xml", "https://example.com/bad.xml"),
+                        feedEntries = listOf(
+                            SourceEntry(
+                                address = "https://example.com/rss.xml",
+                                name = "Changed",
+                                weight = SourceWeight.More,
+                                on = true,
+                            ),
+                            SourceEntry("https://example.com/bad.xml", name = "Nope"),
+                        ),
+                    ),
+                ),
+            )
+        }
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertEquals(FEED_DIDNT_LOAD, response.bodyAsText())
+        assertEquals(before, root.resolve("sources.json").readText())
     }
 
     @Test
