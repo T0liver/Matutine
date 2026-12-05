@@ -1,6 +1,8 @@
 package hu.toliver.matutine.ui.components.paper
 
 import androidx.compose.ui.unit.dp
+import hu.toliver.matutine.edition.SourceEntry
+import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.ui.theme.Space
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,5 +49,9 @@ class SourceRowTest {
         assertEquals(0f, sourceRowChevronRotation(expanded = false))
         assertEquals("Reading the feed.", SourceRowBusyMeta)
         assertEquals("Paused. It isn’t read for the next edition.", SourceRowPausedMeta)
+        assertEquals("1 story today", SourceOneStoryToday)
+        assertEquals("No story today", SourceNoStoryToday)
+        assertEquals("Up to 5 stories.", sourceWeightHelp(SourceWeight.Normal))
+        assertEquals(0, countStoriesForFeed(null, SourceEntry("https://example.com/rss.xml")))
     }
 }

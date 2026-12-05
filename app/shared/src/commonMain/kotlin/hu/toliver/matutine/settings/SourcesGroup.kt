@@ -25,8 +25,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import hu.toliver.matutine.edition.Edition
 import hu.toliver.matutine.edition.EditionCopy
+import hu.toliver.matutine.edition.SourceEntry
+import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.ui.components.AddField
+import hu.toliver.matutine.ui.components.AppSwitch
 import hu.toliver.matutine.ui.components.AppTextField
 import hu.toliver.matutine.ui.components.DataCard
 import hu.toliver.matutine.ui.components.EmptyStateView
@@ -37,10 +41,26 @@ import hu.toliver.matutine.ui.components.SecondaryButton
 import hu.toliver.matutine.ui.components.SubHeader
 import hu.toliver.matutine.ui.components.UndoNotice
 import hu.toliver.matutine.ui.components.paper.Monogram
+import hu.toliver.matutine.ui.components.paper.SourceNameLabel
 import hu.toliver.matutine.ui.components.paper.SourceRow
+import hu.toliver.matutine.ui.components.paper.SourceTryAgainLabel
+import hu.toliver.matutine.ui.components.paper.SourceUseThisLabel
+import hu.toliver.matutine.ui.components.paper.SourceWeightChoices
+import hu.toliver.matutine.ui.components.paper.SourceWeightControl
+import hu.toliver.matutine.ui.components.paper.SourceWeightHelpLine
+import hu.toliver.matutine.ui.components.paper.SourceWeightLabel
+import hu.toliver.matutine.ui.components.paper.calendarEventsTodayLabel
+import hu.toliver.matutine.ui.components.paper.countStoriesForFeed
+import hu.toliver.matutine.ui.components.paper.feedFailureNotesByIndex
+import hu.toliver.matutine.ui.components.paper.feedStoriesTodayLabel
+import hu.toliver.matutine.ui.components.paper.sourceDisplayName
 import hu.toliver.matutine.ui.components.paper.sourceHost
+import hu.toliver.matutine.ui.components.paper.sourceWeightHelp
+import hu.toliver.matutine.ui.components.SegmentedChoice
 import hu.toliver.matutine.ui.components.shell.LocalShellContentAnchor
 import hu.toliver.matutine.ui.icons.MatutineIcons
+import hu.toliver.matutine.ui.theme.InputKind
+import hu.toliver.matutine.ui.theme.LocalInputKind
 import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.Space
 import hu.toliver.matutine.ui.theme.readingMeasure
@@ -64,6 +84,7 @@ internal const val CALENDAR_LINK_PLACEHOLDER = "An .ics address"
 
 internal const val ADDRESS_LABEL = "Address"
 internal const val REMOVE_SOURCE_LABEL = "Remove"
+internal const val CALENDAR_LINK_ROW_LABEL = "Calendar link"
 
 internal const val PHONE_CALENDAR_NAME = "Phone calendar"
 internal const val PHONE_CALENDAR_META = "Reads the calendars on this phone."
@@ -120,7 +141,7 @@ internal fun buildSettingsSourceTargets(
     }
 }
 
-private enum class RemovedSourceKind { Feed, Calendar }
+private enum class RemovedSourceKind { Feed, Calendar, CalDav }
 
 private data class RemovedSource(
     val kind: RemovedSourceKind,
@@ -128,26 +149,38 @@ private data class RemovedSource(
     val url: String,
     val name: String,
     val token: Int,
+    val calDavUsername: String = "",
+    val calDavPassword: String = "",
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SourcesGroup(
     headerSlot: @Composable (trailing: (@Composable () -> Unit)?) -> Unit,
-    feedUrls: List<String>,
+    feedEntries: List<SourceEntry>,
     addingFeed: Boolean,
     newFeedUrls: Set<String>,
     feedError: String?,
     onAddFeed: (String) -> Unit,
     onRemoveFeed: (Int) -> Unit,
     onRestoreFeed: (Int, String) -> Unit,
-    calendarUrls: List<String>,
+    onFeedNameChange: (Int, String) -> Unit = { _, _ -> },
+    onFeedWeightChange: (Int, SourceWeight) -> Unit = { _, _ -> },
+    onFeedOnChange: (Int, Boolean) -> Unit = { _, _ -> },
+    onRetryFeed: (Int) -> Unit = {},
+    edition: Edition? = null,
+    calendarEntries: List<SourceEntry> = emptyList(),
     addingCalendar: Boolean,
     newCalendarUrls: Set<String>,
     calendarError: String?,
     onAddCalendar: (String) -> Unit,
     onRemoveCalendar: (Int) -> Unit,
     onRestoreCalendar: (Int, String) -> Unit,
+    onCalendarNameChange: (Int, String) -> Unit = { _, _ -> },
+    onCalendarWeightChange: (Int, SourceWeight) -> Unit = { _, _ -> },
+    onCalendarOnChange: (Int, Boolean) -> Unit = { _, _ -> },
+    onClearCalDav: () -> Unit = {},
+    onRestoreCalDav: (String, String, String) -> Unit = { _, _, _ -> },
     savedCalDavUrl: String,
     calDavUrl: String,
     onCalDavUrlChange: (String) -> Unit,
@@ -167,6 +200,11 @@ internal fun SourcesGroup(
     sourceRowTops: MutableMap<String, Float>,
     onActiveUndoChange: ((() -> Unit)?) -> Unit,
 ) {
+    val feedUrls = feedEntries.map { it.address }
+    val calendarUrls = calendarEntries.map { it.address }
+    val inputKind = LocalInputKind.current
+    val pointerControls = inputKind == InputKind.Pointer
+    val feedFailures = remember(feedEntries, edition) { feedFailureNotesByIndex(feedEntries, edition) }
     val anchor = LocalShellContentAnchor.current
     var undo by remember { mutableStateOf<RemovedSource?>(null) }
     var undoCounter by remember { mutableIntStateOf(0) }
@@ -212,6 +250,7 @@ internal fun SourcesGroup(
             when (current.kind) {
                 RemovedSourceKind.Feed -> onRestoreFeed(current.index, current.url)
                 RemovedSourceKind.Calendar -> onRestoreCalendar(current.index, current.url)
+                RemovedSourceKind.CalDav -> onRestoreCalDav(current.url, current.calDavUsername, current.calDavPassword)
             }
         }
     }
@@ -223,6 +262,14 @@ internal fun SourcesGroup(
         headerSlot {
             SavedIndicator(visible = sourcesSaveCount > 0, eventKey = sourcesSaveCount)
         }
+
+        Text(
+            text = SourceWeightHelpLine,
+            style = MatutineTheme.type.ui,
+            color = MatutineTheme.colors.ink2,
+            modifier = Modifier.readingMeasure(MatutineTheme.type.ui),
+        )
+        Spacer(Modifier.height(Space.s4))
 
         // News
         SubHeader(text = NEWS_SUBHEADER)
@@ -237,18 +284,43 @@ internal fun SourcesGroup(
             }
         } else {
             Column(modifier = Modifier.fillMaxWidth()) {
-                feedUrls.forEachIndexed { index, url ->
+                feedEntries.forEachIndexed { index, entry ->
                     if (index > 0) Hairline()
+                    val url = entry.address
                     val rowKey = feedSourceKey(index)
-                    val host = sourceHost(url)
+                    val displayName = sourceDisplayName(entry)
                     val expanded = expandedSourceKey == rowKey
+                    val isNew = url in newFeedUrls
+                    val rowBusy = addingFeed && index == feedEntries.lastIndex
+                    val failureText = feedFailures[index]
+                    val rowError = failureText != null
+                    val rowPaused = !entry.on
+                    val rowMeta = when {
+                        isNew -> NEW_SOURCE_META
+                        else -> feedStoriesTodayLabel(countStoriesForFeed(edition, entry))
+                    }
                     SourceRow(
-                        name = host,
-                        meta = sourceRowMeta(url, isNew = url in newFeedUrls),
-                        monogram = { Monogram(text = host) },
+                        name = displayName,
+                        meta = failureText ?: rowMeta,
+                        monogram = { Monogram(text = displayName) },
                         expanded = expanded,
                         onToggle = {
                             onExpandedSourceKeyChange(if (expanded) null else rowKey)
+                        },
+                        error = rowError,
+                        busy = rowBusy,
+                        paused = rowPaused,
+                        trailing = if (pointerControls && !rowBusy && !rowError && entry.on) {
+                            {
+                                SegmentedChoice(
+                                    options = SourceWeightChoices,
+                                    selected = entry.weight,
+                                    onSelect = { onFeedWeightChange(index, it) },
+                                    contentDescription = SourceWeightLabel,
+                                )
+                            }
+                        } else {
+                            null
                         },
                         modifier = Modifier.onGloballyPositioned { coords ->
                             val content = anchor?.coordinates
@@ -257,7 +329,39 @@ internal fun SourcesGroup(
                             }
                         },
                         panel = {
+                            if (!pointerControls && !rowError && entry.on) {
+                                SourceWeightControl(
+                                    weight = entry.weight,
+                                    onWeightChange = { onFeedWeightChange(index, it) },
+                                    showHelp = true,
+                                    fillWidth = inputKind == InputKind.Touch,
+                                )
+                            } else if (pointerControls && entry.on) {
+                                Text(
+                                    text = sourceWeightHelp(entry.weight),
+                                    style = MatutineTheme.type.ui,
+                                    color = MatutineTheme.colors.ink2,
+                                )
+                            }
+                            AppTextField(
+                                value = entry.name,
+                                onValueChange = { onFeedNameChange(index, it) },
+                                label = SourceNameLabel,
+                                modifier = Modifier.settingsTextFocusWithin(),
+                            )
                             SourceAddressReadout(address = url)
+                            AppSwitch(
+                                checked = entry.on,
+                                onCheckedChange = { onFeedOnChange(index, it) },
+                                label = SourceUseThisLabel,
+                            )
+                            if (rowError) {
+                                SecondaryButton(
+                                    text = SourceTryAgainLabel,
+                                    icon = MatutineIcons.Refresh,
+                                    onClick = { onRetryFeed(index) },
+                                )
+                            }
                             SecondaryButton(
                                 text = REMOVE_SOURCE_LABEL,
                                 icon = MatutineIcons.Trash,
@@ -268,7 +372,7 @@ internal fun SourcesGroup(
                                         kind = RemovedSourceKind.Feed,
                                         index = index,
                                         url = url,
-                                        name = host,
+                                        name = displayName,
                                         token = undoCounter,
                                     )
                                     onRemoveFeed(index)
@@ -338,19 +442,40 @@ internal fun SourcesGroup(
                     )
                 }
 
-                calendarUrls.forEachIndexed { index, url ->
+                calendarEntries.forEachIndexed { index, entry ->
                     if (rowCount > 0) Hairline()
                     rowCount++
+                    val url = entry.address
                     val rowKey = calendarSourceKey(index)
-                    val host = sourceHost(url)
+                    val displayName = sourceDisplayName(entry)
                     val expanded = expandedSourceKey == rowKey
+                    val isNew = url in newCalendarUrls
+                    val rowPaused = !entry.on
+                    val eventCount = edition?.events?.size ?: 0
+                    val rowMeta = when {
+                        isNew -> NEW_SOURCE_META
+                        else -> calendarEventsTodayLabel(eventCount)
+                    }
                     SourceRow(
-                        name = host,
-                        meta = sourceRowMeta(url, isNew = url in newCalendarUrls),
+                        name = displayName,
+                        meta = rowMeta,
                         monogram = { Monogram(icon = MatutineIcons.Calendar) },
                         expanded = expanded,
                         onToggle = {
                             onExpandedSourceKeyChange(if (expanded) null else rowKey)
+                        },
+                        paused = rowPaused,
+                        trailing = if (pointerControls && entry.on) {
+                            {
+                                SegmentedChoice(
+                                    options = SourceWeightChoices,
+                                    selected = entry.weight,
+                                    onSelect = { onCalendarWeightChange(index, it) },
+                                    contentDescription = SourceWeightLabel,
+                                )
+                            }
+                        } else {
+                            null
                         },
                         modifier = Modifier.onGloballyPositioned { coords ->
                             val content = anchor?.coordinates
@@ -359,7 +484,32 @@ internal fun SourcesGroup(
                             }
                         },
                         panel = {
+                            if (!pointerControls && entry.on) {
+                                SourceWeightControl(
+                                    weight = entry.weight,
+                                    onWeightChange = { onCalendarWeightChange(index, it) },
+                                    showHelp = true,
+                                    fillWidth = inputKind == InputKind.Touch,
+                                )
+                            } else if (pointerControls && entry.on) {
+                                Text(
+                                    text = sourceWeightHelp(entry.weight),
+                                    style = MatutineTheme.type.ui,
+                                    color = MatutineTheme.colors.ink2,
+                                )
+                            }
+                            AppTextField(
+                                value = entry.name,
+                                onValueChange = { onCalendarNameChange(index, it) },
+                                label = SourceNameLabel,
+                                modifier = Modifier.settingsTextFocusWithin(),
+                            )
                             SourceAddressReadout(address = url)
+                            AppSwitch(
+                                checked = entry.on,
+                                onCheckedChange = { onCalendarOnChange(index, it) },
+                                label = SourceUseThisLabel,
+                            )
                             SecondaryButton(
                                 text = REMOVE_SOURCE_LABEL,
                                 icon = MatutineIcons.Trash,
@@ -370,7 +520,7 @@ internal fun SourcesGroup(
                                         kind = RemovedSourceKind.Calendar,
                                         index = index,
                                         url = url,
-                                        name = host,
+                                        name = displayName,
                                         token = undoCounter,
                                     )
                                     onRemoveCalendar(index)
@@ -384,9 +534,10 @@ internal fun SourcesGroup(
                     if (rowCount > 0) Hairline()
                     val host = sourceHost(savedCalDavUrl)
                     val expanded = expandedSourceKey == CALDAV_SOURCE_KEY
+                    val eventCount = edition?.events?.size ?: 0
                     SourceRow(
                         name = host,
-                        meta = CALDAV_META_LABEL,
+                        meta = calendarEventsTodayLabel(eventCount) + " · $CALDAV_META_LABEL",
                         monogram = { Monogram(icon = MatutineIcons.Calendar) },
                         expanded = expanded,
                         onToggle = {
@@ -414,13 +565,34 @@ internal fun SourcesGroup(
                                 text = SAVE_ACCOUNT_LABEL,
                                 onClick = onSaveCalDav,
                             )
+                            SecondaryButton(
+                                text = REMOVE_SOURCE_LABEL,
+                                icon = MatutineIcons.Trash,
+                                onClick = {
+                                    onExpandedSourceKeyChange(null)
+                                    undoCounter++
+                                    undo = RemovedSource(
+                                        kind = RemovedSourceKind.CalDav,
+                                        index = 0,
+                                        url = savedCalDavUrl,
+                                        name = host,
+                                        token = undoCounter,
+                                        calDavUsername = calDavUsername,
+                                        calDavPassword = calDavPassword,
+                                    )
+                                    onClearCalDav()
+                                },
+                            )
                         },
                     )
                 }
             }
         }
 
-        if (currentUndo != null && currentUndo.kind == RemovedSourceKind.Calendar) {
+        if (
+            currentUndo != null &&
+            (currentUndo.kind == RemovedSourceKind.Calendar || currentUndo.kind == RemovedSourceKind.CalDav)
+        ) {
             Spacer(Modifier.height(Space.s3))
             key(currentUndo.token) {
                 UndoNotice(

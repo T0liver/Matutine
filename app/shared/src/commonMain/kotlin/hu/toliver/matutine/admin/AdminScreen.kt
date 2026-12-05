@@ -60,10 +60,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import hu.toliver.matutine.edition.ADMIN_LABEL
+import hu.toliver.matutine.edition.Edition
 import hu.toliver.matutine.edition.EditionCopy
+import hu.toliver.matutine.edition.SourceEntry
+import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.settings.InterestChoices
 import hu.toliver.matutine.ui.components.AddField
+import hu.toliver.matutine.ui.components.AppSwitch
 import hu.toliver.matutine.ui.components.AppTextField
+import hu.toliver.matutine.ui.components.SegmentedChoice
 import hu.toliver.matutine.ui.components.ChipSummaryRow
 import hu.toliver.matutine.ui.components.DataCard
 import hu.toliver.matutine.ui.components.GroupHeader
@@ -77,8 +82,20 @@ import hu.toliver.matutine.ui.components.SkeletonBlock
 import hu.toliver.matutine.ui.components.SubHeader
 import hu.toliver.matutine.ui.components.UndoNotice
 import hu.toliver.matutine.ui.components.paper.Monogram
+import hu.toliver.matutine.ui.components.paper.SourceNameLabel
 import hu.toliver.matutine.ui.components.paper.SourceRow
+import hu.toliver.matutine.ui.components.paper.SourceTryAgainLabel
+import hu.toliver.matutine.ui.components.paper.SourceUseThisLabel
+import hu.toliver.matutine.ui.components.paper.SourceWeightChoices
+import hu.toliver.matutine.ui.components.paper.SourceWeightControl
+import hu.toliver.matutine.ui.components.paper.SourceWeightHelpLine
+import hu.toliver.matutine.ui.components.paper.SourceWeightLabel
+import hu.toliver.matutine.ui.components.paper.countStoriesForFeed
+import hu.toliver.matutine.ui.components.paper.feedFailureNotesByIndex
+import hu.toliver.matutine.ui.components.paper.feedStoriesTodayLabel
+import hu.toliver.matutine.ui.components.paper.sourceDisplayName
 import hu.toliver.matutine.ui.components.paper.sourceHost
+import hu.toliver.matutine.ui.components.paper.sourceWeightHelp
 import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
 import hu.toliver.matutine.ui.components.shell.AppBar
 import hu.toliver.matutine.ui.components.shell.BarStart
@@ -452,7 +469,13 @@ internal fun activeAdminGroupForScroll(
 @Composable
 fun AdminScreen(
     feedUrls: List<String>,
+    feedEntries: List<SourceEntry> = feedUrls.map { SourceEntry(address = it) },
     onFeedUrlChange: (Int, String) -> Unit,
+    onFeedNameChange: (Int, String) -> Unit = { _, _ -> },
+    onFeedWeightChange: (Int, SourceWeight) -> Unit = { _, _ -> },
+    onFeedOnChange: (Int, Boolean) -> Unit = { _, _ -> },
+    onRetryFeed: (Int) -> Unit = {},
+    sourcesEdition: Edition? = null,
     feedError: String?,
     onSaveFeed: () -> Unit,
     onAddFeed: () -> Unit,
@@ -667,6 +690,12 @@ fun AdminScreen(
             AdminForm(
                 loading = loading,
                 feedUrls = feedUrls,
+                feedEntries = feedEntries,
+                sourcesEdition = sourcesEdition,
+                onFeedNameChange = onFeedNameChange,
+                onFeedWeightChange = onFeedWeightChange,
+                onFeedOnChange = onFeedOnChange,
+                onRetryFeed = onRetryFeed,
                 visibleFeedIndices = visibleFeedIndices,
                 expandedFeedIndex = feedTracker.expandedIndex,
                 onToggleFeedExpand = { index ->
@@ -891,6 +920,12 @@ private fun AdminGroupIndexRow(
 private fun AdminForm(
     loading: Boolean,
     feedUrls: List<String>,
+    feedEntries: List<SourceEntry>,
+    sourcesEdition: Edition?,
+    onFeedNameChange: (Int, String) -> Unit,
+    onFeedWeightChange: (Int, SourceWeight) -> Unit,
+    onFeedOnChange: (Int, Boolean) -> Unit,
+    onRetryFeed: (Int) -> Unit,
     visibleFeedIndices: List<Int>,
     expandedFeedIndex: Int?,
     onToggleFeedExpand: (Int) -> Unit,
@@ -952,12 +987,22 @@ private fun AdminForm(
             focusRequester = groupFocuses.getValue(AdminGroup.Sources),
             onPlaced = onGroupPlaced,
         ) {
+            Text(
+                text = SourceWeightHelpLine,
+                style = type.ui,
+                color = colors.ink2,
+            )
             SubHeader(NEWS_LABEL)
             if (loading) {
                 SkeletonFieldGroup(count = 1)
             } else {
                 AdminFeedFields(
-                    feedUrls = feedUrls,
+                    feedEntries = feedEntries,
+                    sourcesEdition = sourcesEdition,
+                    onFeedNameChange = onFeedNameChange,
+                    onFeedWeightChange = onFeedWeightChange,
+                    onFeedOnChange = onFeedOnChange,
+                    onRetryFeed = onRetryFeed,
                     visibleFeedIndices = visibleFeedIndices,
                     expandedFeedIndex = expandedFeedIndex,
                     onToggleExpand = onToggleFeedExpand,
@@ -1272,7 +1317,12 @@ private data class RemovedFeedUndo(
 
 @Composable
 private fun AdminFeedFields(
-    feedUrls: List<String>,
+    feedEntries: List<SourceEntry>,
+    sourcesEdition: Edition?,
+    onFeedNameChange: (Int, String) -> Unit,
+    onFeedWeightChange: (Int, SourceWeight) -> Unit,
+    onFeedOnChange: (Int, Boolean) -> Unit,
+    onRetryFeed: (Int) -> Unit,
     visibleFeedIndices: List<Int>,
     expandedFeedIndex: Int?,
     onToggleExpand: (Int) -> Unit,
@@ -1289,6 +1339,11 @@ private fun AdminFeedFields(
 ) {
     val colors = MatutineTheme.colors
     val type = MatutineTheme.type
+    val inputKind = LocalInputKind.current
+    val pointerControls = inputKind == InputKind.Pointer
+    val feedFailures = remember(feedEntries, sourcesEdition) {
+        feedFailureNotesByIndex(feedEntries, sourcesEdition)
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         if (visibleFeedIndices.isEmpty()) {
             DataCard(modifier = Modifier.fillMaxWidth()) {
@@ -1301,29 +1356,79 @@ private fun AdminFeedFields(
         } else {
             visibleFeedIndices.forEachIndexed { displayIndex, index ->
                 if (displayIndex > 0) Hairline()
-                val url = feedUrls[index]
-                val host = adminFeedDisplayName(url)
-                val rowError = feedError.takeIf { editErrorIndex == index && !it.isNullOrBlank() }
+                val entry = feedEntries[index]
+                val url = entry.address
+                val displayName = sourceDisplayName(entry)
+                val editError = feedError.takeIf { editErrorIndex == index && !it.isNullOrBlank() }
+                val editionFailure = feedFailures[index]
+                val rowError = editError ?: editionFailure
+                val rowPaused = !entry.on
+                val rowMeta = feedStoriesTodayLabel(countStoriesForFeed(sourcesEdition, entry))
                 key(index) {
                     SourceRow(
-                        name = host,
-                        meta = rowError ?: url,
-                        monogram = { Monogram(text = host) },
+                        name = displayName,
+                        meta = rowError ?: rowMeta,
+                        monogram = { Monogram(text = displayName) },
                         expanded = expandedFeedIndex == index,
                         onToggle = { onToggleExpand(index) },
                         error = rowError != null,
+                        paused = rowPaused,
+                        trailing = if (pointerControls && rowError == null && entry.on) {
+                            {
+                                SegmentedChoice(
+                                    options = SourceWeightChoices,
+                                    selected = entry.weight,
+                                    onSelect = { onFeedWeightChange(index, it) },
+                                    contentDescription = SourceWeightLabel,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                         panel = {
+                            if (!pointerControls && rowError == null && entry.on) {
+                                SourceWeightControl(
+                                    weight = entry.weight,
+                                    onWeightChange = { onFeedWeightChange(index, it) },
+                                    showHelp = true,
+                                    fillWidth = inputKind == InputKind.Touch,
+                                )
+                            } else if (pointerControls && entry.on) {
+                                Text(
+                                    text = sourceWeightHelp(entry.weight),
+                                    style = type.ui,
+                                    color = colors.ink2,
+                                )
+                            }
+                            AppTextField(
+                                value = entry.name,
+                                onValueChange = { onFeedNameChange(index, it) },
+                                label = SourceNameLabel,
+                                modifier = Modifier.reportsTextFocusWithin(),
+                            )
                             AppTextField(
                                 value = url,
                                 onValueChange = { onFeedUrlChange(index, it) },
                                 label = ADDRESS_LABEL,
-                                error = rowError,
+                                error = editError,
                                 placeholder = FEED_PLACEHOLDER,
                                 keyboardType = KeyboardType.Uri,
                                 imeAction = ImeAction.Done,
                                 onDone = { onSaveRow(index) },
                                 modifier = Modifier.reportsTextFocusWithin(),
                             )
+                            AppSwitch(
+                                checked = entry.on,
+                                onCheckedChange = { onFeedOnChange(index, it) },
+                                label = SourceUseThisLabel,
+                            )
+                            if (rowError != null) {
+                                SecondaryButton(
+                                    text = SourceTryAgainLabel,
+                                    icon = MatutineIcons.Refresh,
+                                    onClick = { onRetryFeed(index) },
+                                )
+                            }
                             SecondaryButton(
                                 text = REMOVE_LABEL,
                                 onClick = { onRemoveRow(index, url) },

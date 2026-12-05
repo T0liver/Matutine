@@ -176,7 +176,13 @@ fun ServerPaperApp(
                     )
                     WebPaperScreen.Admin -> AdminScreen(
                         feedUrls = admin.feedUrls,
+                        feedEntries = admin.feedEntries,
                         onFeedUrlChange = admin::updateFeedUrl,
+                        onFeedNameChange = admin::updateFeedName,
+                        onFeedWeightChange = admin::updateFeedWeight,
+                        onFeedOnChange = admin::updateFeedOn,
+                        onRetryFeed = { index -> scope.launch { admin.retryFeed(index) } },
+                        sourcesEdition = edition,
                         feedError = admin.feedFieldError,
                         onSaveFeed = { scope.launch { admin.saveFeed() } },
                         onAddFeed = admin::addFeed,

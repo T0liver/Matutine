@@ -35,8 +35,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import hu.toliver.matutine.edition.Edition
+import hu.toliver.matutine.edition.FEED_DIDNT_LOAD
+import hu.toliver.matutine.edition.SourceEntry
+import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.ui.components.BusySpinner
 import hu.toliver.matutine.ui.components.RowBleed
+import hu.toliver.matutine.ui.components.SegmentedChoice
 import hu.toliver.matutine.ui.components.rowBleed
 import hu.toliver.matutine.ui.components.rowWash
 import hu.toliver.matutine.ui.icons.MatutineIcons
@@ -46,6 +51,7 @@ import hu.toliver.matutine.ui.theme.MatutineMotion
 import hu.toliver.matutine.ui.theme.MatutineShapes
 import hu.toliver.matutine.ui.theme.MatutineTheme
 import hu.toliver.matutine.ui.theme.Space
+import hu.toliver.matutine.ui.theme.readingMeasure
 import hu.toliver.matutine.ui.theme.controlHeight
 import hu.toliver.matutine.ui.theme.focusRing
 import hu.toliver.matutine.ui.theme.minTouchTarget
@@ -88,6 +94,124 @@ internal const val SourceRowExpandedState: String = "Expanded"
 internal const val SourceRowCollapsedState: String = "Collapsed"
 internal const val SourceRowBusyMeta: String = "Reading the feed."
 internal const val SourceRowPausedMeta: String = "Paused. It isn’t read for the next edition."
+
+internal const val SourceWeightHelpLine: String =
+    "Weight sets how many stories a source may bring to the page. Your topics still decide the order."
+internal const val SourceWeightLabel: String = "Weight"
+internal const val SourceWeightLessLabel: String = "Less"
+internal const val SourceWeightNormalLabel: String = "Normal"
+internal const val SourceWeightMoreLabel: String = "More"
+internal const val SourceWeightLessHelp: String = "Up to 2 stories."
+internal const val SourceWeightNormalHelp: String = "Up to 5 stories."
+internal const val SourceWeightMoreHelp: String = "Up to 10 stories."
+internal const val SourceOneStoryToday: String = "1 story today"
+internal const val SourceNoStoryToday: String = "No story today"
+internal const val SourceUseThisLabel: String = "Use this source"
+internal const val SourceTryAgainLabel: String = "Try again"
+internal const val SourceNameLabel: String = "Name"
+
+internal val SourceWeightChoices: List<Pair<SourceWeight, String>> = listOf(
+    SourceWeight.Less to SourceWeightLessLabel,
+    SourceWeight.Normal to SourceWeightNormalLabel,
+    SourceWeight.More to SourceWeightMoreLabel,
+)
+
+internal fun sourceWeightHelp(weight: SourceWeight): String = when (weight) {
+    SourceWeight.Less -> SourceWeightLessHelp
+    SourceWeight.Normal -> SourceWeightNormalHelp
+    SourceWeight.More -> SourceWeightMoreHelp
+}
+
+internal fun sourceDisplayName(entry: SourceEntry): String {
+    val host = sourceHost(entry.address)
+    return entry.name.trim().ifBlank { host }.ifBlank { entry.address.trim() }
+}
+
+internal fun feedStoriesTodayLabel(count: Int): String = when (count) {
+    0 -> SourceNoStoryToday
+    1 -> SourceOneStoryToday
+    else -> "$count stories today"
+}
+
+internal fun calendarEventsTodayLabel(count: Int): String = when (count) {
+    0 -> SourceNoStoryToday
+    1 -> "1 event today"
+    else -> "$count events today"
+}
+
+internal fun countStoriesForFeed(edition: Edition?, entry: SourceEntry): Int {
+    if (edition == null || edition.isSample) return 0
+    val label = sourceDisplayName(entry)
+    val host = sourceHost(entry.address)
+    return edition.stories.count { story ->
+        story.sourceName.equals(label, ignoreCase = true) ||
+            (host.isNotEmpty() && story.sourceName.equals(host, ignoreCase = true)) ||
+            (host.isNotEmpty() && sourceHost(story.sourceUrl).equals(host, ignoreCase = true))
+    }
+}
+
+internal fun feedFailureNotesByIndex(
+    entries: List<SourceEntry>,
+    edition: Edition?,
+): Map<Int, String> {
+    if (edition == null) return emptyMap()
+    val notes = edition.sourceNotes.filter { it == FEED_DIDNT_LOAD }.toMutableList()
+    if (notes.isEmpty()) return emptyMap()
+    val failures = linkedMapOf<Int, String>()
+    entries.forEachIndexed { index, entry ->
+        if (!entry.on || entry.address.isBlank()) return@forEachIndexed
+        if (notes.isEmpty()) return@forEachIndexed
+        if (countStoriesForFeed(edition, entry) == 0) {
+            failures[index] = notes.removeAt(0)
+        }
+    }
+    if (notes.isNotEmpty()) {
+        entries.forEachIndexed { index, entry ->
+            if (!entry.on || entry.address.isBlank() || failures.containsKey(index)) return@forEachIndexed
+            if (notes.isNotEmpty()) {
+                failures[index] = notes.removeAt(0)
+            }
+        }
+    }
+    return failures
+}
+
+@Composable
+internal fun SourceWeightControl(
+    weight: SourceWeight,
+    onWeightChange: (SourceWeight) -> Unit,
+    showHelp: Boolean,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
+) {
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(Space.s1),
+    ) {
+        Text(
+            text = SourceWeightLabel,
+            style = type.meta,
+            color = colors.ink,
+        )
+        SegmentedChoice(
+            options = SourceWeightChoices,
+            selected = weight,
+            onSelect = onWeightChange,
+            contentDescription = SourceWeightLabel,
+            fillWidth = fillWidth,
+        )
+        if (showHelp) {
+            Text(
+                text = sourceWeightHelp(weight),
+                style = type.ui,
+                color = colors.ink2,
+                modifier = Modifier.readingMeasure(type.ui),
+            )
+        }
+    }
+}
 
 private const val ChevronCollapsedDegrees: Float = 0f
 private const val ChevronExpandedDegrees: Float = 90f

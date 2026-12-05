@@ -234,6 +234,109 @@ class LocalEditionRepository(
         )
     }
 
+    /**
+     * Replaces feed entries and their addresses without touching calendars or CalDAV.
+     * URLs already stored are not fetched again; new addresses are validated like [saveFeedUrls].
+     */
+    override suspend fun saveFeedEntries(entries: List<SourceEntry>): Result<Unit> = runCatching {
+        val trimmed = entries
+            .map { it.copy(address = it.address.trim(), name = it.name.trim()) }
+            .filter { it.address.isNotEmpty() }
+        val addresses = trimmed.map { it.address }
+        val current = store.readSourceList()
+        if (current == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (
+            current.feeds == addresses &&
+            current.resolvedFeedEntries() == alignSourceEntries(trimmed, addresses)
+        ) {
+            return@runCatching
+        }
+        val known = current?.feeds?.toSet().orEmpty()
+        for (url in addresses) {
+            if (url in known) continue
+            val document = readDocument(url)
+            try {
+                parseFeedDocument(document)
+            } catch (error: Throwable) {
+                rethrowCancellation(error)
+                error(FEED_DIDNT_LOAD)
+            }
+        }
+        val latest = store.readSourceList()
+        if (latest == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (
+            latest.feeds == addresses &&
+            latest.resolvedFeedEntries() == alignSourceEntries(trimmed, addresses)
+        ) {
+            return@runCatching
+        }
+        val base = latest ?: SourceList()
+        val next = base.copy(
+            feeds = addresses,
+            feedEntries = alignSourceEntries(trimmed, addresses),
+        )
+        store.writeSourceList(
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
+            ),
+        )
+    }
+
+    /**
+     * Replaces calendar entries and their addresses without touching feeds or CalDAV.
+     * URLs already stored are not fetched again; new addresses are validated like [saveCalendarUrls].
+     */
+    override suspend fun saveCalendarEntries(entries: List<SourceEntry>): Result<Unit> = runCatching {
+        val trimmed = entries
+            .map { it.copy(address = it.address.trim(), name = it.name.trim()) }
+            .filter { it.address.isNotEmpty() }
+        val addresses = trimmed.map { it.address }
+        val current = store.readSourceList()
+        if (current == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (
+            current.calendars == addresses &&
+            current.resolvedCalendarEntries() == alignSourceEntries(trimmed, addresses)
+        ) {
+            return@runCatching
+        }
+        val known = current?.calendars?.toSet().orEmpty()
+        for (url in addresses) {
+            if (url in known) continue
+            if (calendarUrlSendsPassword(url)) error(CALENDAR_LINK_DIDNT_OPEN)
+            val document = try {
+                readFeed(url)
+            } catch (error: Throwable) {
+                rethrowCancellation(error)
+                error(CALENDAR_LINK_DIDNT_OPEN)
+            }
+            if (!document.contains("BEGIN:VCALENDAR", ignoreCase = true)) error(CALENDAR_LINK_DIDNT_OPEN)
+        }
+        val latest = store.readSourceList()
+        if (latest == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (
+            latest.calendars == addresses &&
+            latest.resolvedCalendarEntries() == alignSourceEntries(trimmed, addresses)
+        ) {
+            return@runCatching
+        }
+        val base = latest ?: SourceList()
+        val next = base.copy(
+            calendars = addresses,
+            calendarEntries = alignSourceEntries(trimmed, addresses),
+        )
+        store.writeSourceList(
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
+            ),
+        )
+    }
+
     override suspend fun saveCalendarUrl(url: String): Result<Unit> = runCatching {
         val trimmed = url.trim()
         if (trimmed.isEmpty() || calendarUrlSendsPassword(trimmed)) error(CALENDAR_LINK_DIDNT_OPEN)
@@ -564,9 +667,13 @@ interface EditionRepository {
     fun savedFeedUrls(): List<String>
     suspend fun saveFeedUrl(url: String): Result<Unit>
     suspend fun saveFeedUrls(urls: List<String>): Result<Unit>
+    suspend fun saveFeedEntries(entries: List<SourceEntry>): Result<Unit> =
+        saveFeedUrls(entries.map { it.address.trim() }.filter { it.isNotEmpty() })
     fun savedCalendarUrls(): List<String>
     suspend fun saveCalendarUrl(url: String): Result<Unit>
     suspend fun saveCalendarUrls(urls: List<String>): Result<Unit>
+    suspend fun saveCalendarEntries(entries: List<SourceEntry>): Result<Unit> =
+        saveCalendarUrls(entries.map { it.address.trim() }.filter { it.isNotEmpty() })
     fun savedCalDavAccount(): CalDavAccount?
     fun savedFeedEntries(): List<SourceEntry> = savedFeedUrls().map { address -> SourceEntry(address = address) }
     fun savedCalendarEntries(): List<SourceEntry> = savedCalendarUrls().map { address -> SourceEntry(address = address) }

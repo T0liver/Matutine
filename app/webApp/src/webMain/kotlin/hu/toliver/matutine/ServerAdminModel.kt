@@ -215,6 +215,13 @@ class ServerAdminModel(
         if (!persistFeeds(remaining)) setFeedRows(typed)
     }
 
+    suspend fun retryFeed(index: Int) {
+        val entry = feedEntries.getOrNull(index) ?: return
+        val without = present(feedEntries.filterIndexed { i, _ -> i != index })
+        if (!persistFeeds(without)) return
+        persistFeeds(without + entry)
+    }
+
     suspend fun saveCalendar() {
         if (!sourcesLoaded || savingFeeds) return
         val typed = calendarEntry.copy(address = calendarEntry.address.trim(), name = calendarEntry.name.trim())
