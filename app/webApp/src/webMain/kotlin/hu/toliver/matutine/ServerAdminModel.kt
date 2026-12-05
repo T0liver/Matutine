@@ -59,8 +59,11 @@ class ServerAdminModel(
         private set
     var generating by mutableStateOf(false)
         private set
+    var loading by mutableStateOf(true)
+        private set
 
     private var loadedSettings = ReaderSettings()
+    private var loadedOnce = false
     private var feedBaseline = emptyList<String>()
     private var sourcesLoaded = false
     private var savingFeeds = false
@@ -70,43 +73,49 @@ class ServerAdminModel(
     private var calDavPasswordBaseline = ""
 
     suspend fun load() {
-        val settings = apiGet("/settings", bearerToken).let { response ->
-            if (response.status == 200) decodeReaderSettings(response.body) else ReaderSettings()
-        }
-        loadedSettings = settings
-        topics = settings.topics
-        dayLines = settings.dayLines
-        geminiKey = settings.geminiKey
-        val sources = apiGet("/sources", bearerToken)
-        if (sources.status == 200) {
-            val list = decodeSourceList(sources.body)
-            feedBaseline = nonBlank(list.feeds)
-            calendarBaseline = list.calendars.firstOrNull().orEmpty()
-            sourcesLoaded = true
-        } else if (sources.status == 404) {
-            feedBaseline = emptyList()
-            calendarBaseline = ""
-            sourcesLoaded = true
-        }
-        feedUrls = rowsFor(feedBaseline)
-        calendarUrl = calendarBaseline
-        val calDav = apiGet("/caldav", bearerToken)
-        if (calDav.status == 200) {
-            val account = decodeCalDavAccount(calDav.body)
-            calDavUrlBaseline = account.url
-            calDavUsernameBaseline = account.username
-            calDavPasswordBaseline = ""
-            calDavUrl = account.url
-            calDavUsername = account.username
-            calDavPassword = ""
-        }
-        val process = apiGet("/process", bearerToken)
-        if (process.status == 200) {
-            val config = decodeServerProcessConfig(process.body)
-            generationTime = config.generationTime.ifBlank { DEFAULT_NOTIFICATION_TIME }
-            timezone = config.timezone
-            aiProvider = config.aiProvider.ifBlank { "gemini" }
-            sharedToken = config.sharedToken
+        if (!loadedOnce) loading = true
+        try {
+            val settings = apiGet("/settings", bearerToken).let { response ->
+                if (response.status == 200) decodeReaderSettings(response.body) else ReaderSettings()
+            }
+            loadedSettings = settings
+            topics = settings.topics
+            dayLines = settings.dayLines
+            geminiKey = settings.geminiKey
+            val sources = apiGet("/sources", bearerToken)
+            if (sources.status == 200) {
+                val list = decodeSourceList(sources.body)
+                feedBaseline = nonBlank(list.feeds)
+                calendarBaseline = list.calendars.firstOrNull().orEmpty()
+                sourcesLoaded = true
+            } else if (sources.status == 404) {
+                feedBaseline = emptyList()
+                calendarBaseline = ""
+                sourcesLoaded = true
+            }
+            feedUrls = rowsFor(feedBaseline)
+            calendarUrl = calendarBaseline
+            val calDav = apiGet("/caldav", bearerToken)
+            if (calDav.status == 200) {
+                val account = decodeCalDavAccount(calDav.body)
+                calDavUrlBaseline = account.url
+                calDavUsernameBaseline = account.username
+                calDavPasswordBaseline = ""
+                calDavUrl = account.url
+                calDavUsername = account.username
+                calDavPassword = ""
+            }
+            val process = apiGet("/process", bearerToken)
+            if (process.status == 200) {
+                val config = decodeServerProcessConfig(process.body)
+                generationTime = config.generationTime.ifBlank { DEFAULT_NOTIFICATION_TIME }
+                timezone = config.timezone
+                aiProvider = config.aiProvider.ifBlank { "gemini" }
+                sharedToken = config.sharedToken
+            }
+            loadedOnce = true
+        } finally {
+            loading = false
         }
     }
 

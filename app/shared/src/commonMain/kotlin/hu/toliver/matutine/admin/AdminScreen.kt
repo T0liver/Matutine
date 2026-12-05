@@ -1,41 +1,332 @@
 package hu.toliver.matutine.admin
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.dp
-import hu.toliver.matutine.edition.chromeControlMinHeight
-import hu.toliver.matutine.theme.LocalMatutineEditionTypography
-import hu.toliver.matutine.theme.NewsprintColors
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import hu.toliver.matutine.edition.ADMIN_LABEL
+import hu.toliver.matutine.edition.EditionCopy
+import hu.toliver.matutine.settings.InterestChoices
+import hu.toliver.matutine.ui.components.AppTextField
+import hu.toliver.matutine.ui.components.ChipSummaryRow
+import hu.toliver.matutine.ui.components.DataCard
+import hu.toliver.matutine.ui.components.GroupHeader
+import hu.toliver.matutine.ui.components.Hairline
+import hu.toliver.matutine.ui.components.KeyHint
+import hu.toliver.matutine.ui.components.KeyShortcut
+import hu.toliver.matutine.ui.components.PrimaryButton
+import hu.toliver.matutine.ui.components.SavedIndicator
+import hu.toliver.matutine.ui.components.SecondaryButton
+import hu.toliver.matutine.ui.components.SkeletonBlock
+import hu.toliver.matutine.ui.components.SubHeader
+import hu.toliver.matutine.ui.components.shell.AdaptiveAppShell
+import hu.toliver.matutine.ui.components.shell.AppBar
+import hu.toliver.matutine.ui.components.shell.BarStart
+import hu.toliver.matutine.ui.components.shell.Command
+import hu.toliver.matutine.ui.components.shell.CommandField
+import hu.toliver.matutine.ui.components.shell.CommandSource
+import hu.toliver.matutine.ui.components.shell.FooterBar
+import hu.toliver.matutine.ui.components.shell.KeyBinding
+import hu.toliver.matutine.ui.components.shell.LocalShellContentAnchor
+import hu.toliver.matutine.ui.components.shell.LocalTextFocus
+import hu.toliver.matutine.ui.components.shell.ShellScope
+import hu.toliver.matutine.ui.components.shell.commandSourceOf
+import hu.toliver.matutine.ui.components.shell.stickyInScroll
+import hu.toliver.matutine.ui.components.skeletonContainer
+import hu.toliver.matutine.ui.icons.MatutineIcons
+import hu.toliver.matutine.ui.theme.InputKind
+import hu.toliver.matutine.ui.theme.LocalInputKind
+import hu.toliver.matutine.ui.theme.LocalReducedMotion
+import hu.toliver.matutine.ui.theme.MatutineMotion
+import hu.toliver.matutine.ui.theme.MatutineShapes
+import hu.toliver.matutine.ui.theme.MatutineTheme
+import hu.toliver.matutine.ui.theme.Space
+import hu.toliver.matutine.ui.theme.WidthClass
+import hu.toliver.matutine.ui.theme.controlHeight
+import hu.toliver.matutine.ui.theme.fieldHeight
+import hu.toliver.matutine.ui.theme.focusRing
+import hu.toliver.matutine.ui.theme.tween
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/** The five groups of Admin in display order (spec section 4.6). */
+internal enum class AdminGroup(
+    val id: String,
+    val title: String,
+    val key: Key,
+    val keyNumber: String,
+    val icon: ImageVector,
+    val aliases: String,
+) {
+    Sources(
+        id = "sources",
+        title = "Sources",
+        key = Key.One,
+        keyNumber = "1",
+        icon = MatutineIcons.Rss,
+        aliases = "feeds news calendars caldav",
+    ),
+    MorningEdition(
+        id = "morning-edition",
+        title = "Morning edition",
+        key = Key.Two,
+        keyNumber = "2",
+        icon = MatutineIcons.Sun,
+        aliases = "generation time timezone",
+    ),
+    Briefing(
+        id = "briefing",
+        title = "Briefing",
+        key = Key.Three,
+        keyNumber = "3",
+        icon = MatutineIcons.Sliders,
+        aliases = "ai provider gemini key",
+    ),
+    SharedToken(
+        id = "shared-token",
+        title = "Shared token",
+        key = Key.Four,
+        keyNumber = "4",
+        icon = MatutineIcons.Sliders,
+        aliases = "token password",
+    ),
+    Interests(
+        id = "interests",
+        title = "Interests",
+        key = Key.Five,
+        keyNumber = "5",
+        icon = MatutineIcons.Tag,
+        aliases = "topics",
+    ),
+}
+
+internal val AdminIndexWidth: Dp = Space.s20 * 2 + Space.s12 + Space.s1 / 2
+internal val AdminFormMaxWidth: Dp = Space.s20 * 8
+
+internal fun adminUsesMasterDetail(widthClass: WidthClass): Boolean = widthClass == WidthClass.Expanded
+
+private const val RETURN_TO_EDITION_LABEL = "Return to the edition"
+private const val GENERATE_LABEL = "Generate today's edition"
+private const val INTERESTS_LABEL = "Interests"
+private const val GO_TO_SECTION_LABEL = "Go to a section"
+private const val GO_TO_PREFIX = "Go to: "
+private const val NO_TOPICS_YET = "No topics yet"
+private const val NO_FEEDS_YET = "No feeds yet. The front page shows the sample edition until you add one."
+private const val FEED_LABEL = "Feed"
+private const val FEED_PLACEHOLDER = "Feed or website address"
+private const val REMOVE_LABEL = "Remove"
+private const val ADD_ANOTHER_LABEL = "Add another"
+private const val NEWS_LABEL = "News"
+private const val CALENDARS_LABEL = "Calendars"
+private const val CALENDAR_LINK_LABEL = "Calendar link"
+private const val CALENDAR_LINK_PLACEHOLDER = "An .ics address"
+private const val CALDAV_LABEL = "CalDAV"
+private const val CALDAV_URL_LABEL = "URL"
+private const val CALDAV_URL_PLACEHOLDER = "https://"
+private const val CALDAV_USERNAME_LABEL = "Username"
+private const val CALDAV_PASSWORD_LABEL = "Password"
+private const val GENERATION_TIME_LABEL = "Generation time"
+private const val GENERATION_TIME_PLACEHOLDER = "07:00"
+private const val TIMEZONE_LABEL = "Timezone"
+private const val TIMEZONE_PLACEHOLDER = "Europe/Budapest"
+private const val AI_PROVIDER_LABEL = "AI provider"
+private const val GEMINI_KEY_LABEL = "Gemini key"
+private const val GEMINI_KEY_HELP = "Without a key, the briefing is assembled from headlines."
+private const val TOKEN_LABEL = "Token"
+
+private const val SKELETON_LABEL_FRACTION = 0.3f
+private const val SKELETON_CHIP_ROW_FRACTION = 0.55f
+
+internal val AdminGenerateShortcut: KeyShortcut = KeyShortcut(key = Key.Enter, ctrl = true, label = "Ctrl Enter")
+internal val AdminBackShortcut: KeyShortcut = KeyShortcut(key = Key.Escape, label = "Esc")
+
+internal fun adminKeyBindings(
+    loading: Boolean,
+    generating: Boolean,
+    onJumpToGroup: (AdminGroup) -> Unit,
+    onGenerate: () -> Unit,
+    onBack: () -> Unit,
+): List<KeyBinding> = buildList {
+    AdminGroup.entries.forEach { group ->
+        add(
+            KeyBinding(
+                shortcut = KeyShortcut(key = group.key, label = group.keyNumber),
+                label = GO_TO_SECTION_LABEL,
+                enabled = true,
+            ) { onJumpToGroup(group) },
+        )
+    }
+    add(
+        KeyBinding(
+            shortcut = AdminGenerateShortcut,
+            label = GENERATE_LABEL,
+            enabled = !loading && !generating,
+            run = onGenerate,
+        ),
+    )
+    add(
+        KeyBinding(
+            shortcut = AdminBackShortcut,
+            label = RETURN_TO_EDITION_LABEL,
+            enabled = true,
+            run = onBack,
+        ),
+    )
+}
+
+internal fun adminStaticCommands(
+    loading: Boolean,
+    generating: Boolean,
+    onJumpToGroup: (AdminGroup) -> Unit,
+    onOpenInterests: () -> Unit,
+    onGenerate: () -> Unit,
+    onBack: () -> Unit,
+): List<Command> = buildList {
+    if (!loading && !generating) {
+        add(
+            Command(
+                id = "generate",
+                label = GENERATE_LABEL,
+                icon = MatutineIcons.Refresh,
+                shortcut = AdminGenerateShortcut,
+                aliases = "new edition refresh",
+                run = onGenerate,
+            ),
+        )
+    }
+    add(
+        Command(
+            id = "back",
+            label = RETURN_TO_EDITION_LABEL,
+            icon = MatutineIcons.Back,
+            shortcut = AdminBackShortcut,
+            aliases = "close edition",
+            run = onBack,
+        ),
+    )
+    add(
+        Command(
+            id = "interests",
+            label = INTERESTS_LABEL,
+            icon = MatutineIcons.Tag,
+            aliases = "topics",
+            run = onOpenInterests,
+        ),
+    )
+    AdminGroup.entries.forEach { group ->
+        add(
+            Command(
+                id = "go-${group.id}",
+                label = GO_TO_PREFIX + group.title,
+                icon = group.icon,
+                shortcut = KeyShortcut(key = group.key, label = group.keyNumber),
+                aliases = "${group.title.lowercase()} ${group.aliases}",
+                run = { onJumpToGroup(group) },
+            ),
+        )
+    }
+}
+
+internal fun adminCommandSource(
+    loading: Boolean,
+    generating: Boolean,
+    onJumpToGroup: (AdminGroup) -> Unit,
+    onOpenInterests: () -> Unit,
+    onGenerate: () -> Unit,
+    onBack: () -> Unit,
+): CommandSource = commandSourceOf(
+    adminStaticCommands(
+        loading = loading,
+        generating = generating,
+        onJumpToGroup = onJumpToGroup,
+        onOpenInterests = onOpenInterests,
+        onGenerate = onGenerate,
+        onBack = onBack,
+    ),
+)
+
+internal fun adminTopicChips(topics: List<String>): List<Pair<String, Boolean>> {
+    val known = InterestChoices.toSet()
+    return topics
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { topic -> topic to (topic !in known) }
+}
+
+internal fun activeAdminGroupForScroll(
+    scrollY: Int,
+    groupTops: Map<AdminGroup, Int>,
+    thresholdPx: Int,
+): AdminGroup {
+    val entries = AdminGroup.entries
+    val target = scrollY + thresholdPx
+    var active = entries.first()
+    for (group in entries) {
+        val top = groupTops[group] ?: continue
+        if (top <= target) active = group
+    }
+    return active
+}
 
 @Composable
 fun AdminScreen(
@@ -75,269 +366,732 @@ fun AdminScreen(
     onGenerate: () -> Unit,
     generating: Boolean,
     onBack: () -> Unit,
+    topics: List<String> = emptyList(),
+    loading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val typography = LocalMatutineEditionTypography.current
-    val controlHeight = chromeControlMinHeight()
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(NewsprintColors.chrome)
-            .safeContentPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(text = "Admin", style = typography.story.copy(color = NewsprintColors.ink))
-        feedList(feedUrls, onFeedUrlChange, feedError, onSaveFeed, onAddFeed, onRemoveFeed, controlHeight)
-        labeledField(
-            "Calendar",
-            calendarUrl,
-            onCalendarUrlChange,
-            calendarError,
-            KeyboardType.Uri,
-            ImeAction.Done,
-            onSaveCalendar,
-            controlHeight,
+    val pointer = LocalInputKind.current == InputKind.Pointer
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val scrollGlide = tween<Float>(MatutineMotion.glide)
+    val groupTops = remember { mutableStateMapOf<AdminGroup, Int>() }
+    val groupFocuses = remember { AdminGroup.entries.associateWith { FocusRequester() } }
+    var activeGroup by remember { mutableStateOf(AdminGroup.Sources) }
+    var isJumping by remember { mutableStateOf(false) }
+    var pendingJump by remember { mutableStateOf<Pair<AdminGroup, Int>?>(null) }
+    var jumpRequest by remember { mutableIntStateOf(0) }
+
+    val jumpToGroup: (AdminGroup) -> Unit = { group ->
+        activeGroup = group
+        jumpRequest += 1
+        pendingJump = group to jumpRequest
+    }
+
+    val keys = if (pointer) {
+        adminKeyBindings(
+            loading = loading,
+            generating = generating,
+            onJumpToGroup = jumpToGroup,
+            onGenerate = onGenerate,
+            onBack = onBack,
         )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(text = "CalDAV", style = typography.body.copy(color = NewsprintColors.ink))
-            Text(text = "URL", style = typography.body.copy(color = NewsprintColors.ink))
-            adminField(calDavUrl, onCalDavUrlChange, calDavError != null, KeyboardType.Uri, ImeAction.Next)
-            Text(text = "Username", style = typography.body.copy(color = NewsprintColors.ink))
-            adminField(calDavUsername, onCalDavUsernameChange, calDavError != null, KeyboardType.Text, ImeAction.Next)
-            Text(text = "Password", style = typography.body.copy(color = NewsprintColors.ink))
-            adminField(
-                calDavPassword,
-                onCalDavPasswordChange,
-                calDavError != null,
-                KeyboardType.Password,
-                ImeAction.Done,
-                onDone = onSaveCalDav,
-                visualTransformation = PasswordVisualTransformation(),
+    } else {
+        emptyList()
+    }
+    val commands = if (pointer) {
+        adminCommandSource(
+            loading = loading,
+            generating = generating,
+            onJumpToGroup = jumpToGroup,
+            onOpenInterests = onOpenInterests,
+            onGenerate = onGenerate,
+            onBack = onBack,
+        )
+    } else {
+        CommandSource.None
+    }
+
+    AdaptiveAppShell(
+        modifier = modifier,
+        keys = keys,
+        commands = commands,
+        bar = {
+            AppBar(
+                start = BarStart.Back(
+                    title = ADMIN_LABEL,
+                    contentDescription = RETURN_TO_EDITION_LABEL,
+                    onBack = onBack,
+                    shortcut = AdminBackShortcut.takeIf { pointer },
+                ),
+                center = if (pointer && commands !== CommandSource.None) {
+                    { CommandField(source = commands, keys = keys) }
+                } else {
+                    null
+                },
             )
-            if (calDavError != null) {
-                Text(text = calDavError, style = typography.body.copy(color = NewsprintColors.error))
+        },
+        footer = {
+            FooterBar(
+                primary = {
+                    PrimaryButton(
+                        text = GENERATE_LABEL,
+                        onClick = onGenerate,
+                        icon = MatutineIcons.Refresh,
+                        enabled = !loading,
+                        busy = generating,
+                        shortcut = AdminGenerateShortcut.takeIf { pointer },
+                        fillWidth = widthClass == WidthClass.Compact,
+                    )
+                },
+                secondary = {
+                    SecondaryButton(
+                        text = RETURN_TO_EDITION_LABEL,
+                        onClick = onBack,
+                        enabled = !loading,
+                        shortcut = AdminBackShortcut.takeIf { pointer },
+                    )
+                },
+                note = if (generating) EditionCopy.SETTING_TODAYS_EDITION else null,
+            )
+        },
+    ) {
+        val topInsetPx = with(density) { Space.s4.roundToPx() }
+        val spyThresholdPx = with(density) { Space.s12.roundToPx() }
+
+        LaunchedEffect(pendingJump) {
+            val (group, _) = pendingJump ?: return@LaunchedEffect
+            isJumping = true
+            try {
+                withFrameNanos { }
+                val top = groupTops[group]
+                if (top != null && scrollState.maxValue != Int.MAX_VALUE) {
+                    val target = (top - topInsetPx).coerceIn(0, scrollState.maxValue)
+                    if (target != scrollState.value) {
+                        if (reducedMotion) scrollState.scrollTo(target) else scrollState.animateScrollTo(target, scrollGlide)
+                    }
+                }
+                requestFocusQuietly(groupFocuses.getValue(group))
+            } finally {
+                isJumping = false
             }
         }
-        labeledField(
-            "Generation time",
-            generationTime,
-            onGenerationTimeChange,
-            generationTimeError,
-            KeyboardType.Text,
-            ImeAction.Done,
-            onSaveGenerationTime,
-            controlHeight,
-        )
-        labeledField(
-            "Timezone",
-            timezone,
-            onTimezoneChange,
-            null,
-            KeyboardType.Text,
-            ImeAction.Done,
-            onSaveTimezone,
-            controlHeight,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = "AI provider", style = typography.body.copy(color = NewsprintColors.ink))
-            Text(text = aiProvider, style = typography.body.copy(color = NewsprintColors.inkSecondary))
+
+        LaunchedEffect(scrollState) {
+            snapshotFlow { scrollState.value }.collectLatest { scrollY ->
+                if (!isJumping) {
+                    activeGroup = activeAdminGroupForScroll(scrollY, groupTops, spyThresholdPx)
+                }
+            }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = "Gemini key", style = typography.body.copy(color = NewsprintColors.ink))
-            adminField(
-                geminiKey,
-                onGeminiKeyChange,
-                false,
-                KeyboardType.Password,
-                ImeAction.Done,
-                onDone = onSaveGeminiKey,
-                visualTransformation = PasswordVisualTransformation(),
+
+        val formContent: @Composable (Modifier) -> Unit = { formModifier ->
+            AdminForm(
+                loading = loading,
+                feedUrls = feedUrls,
+                onFeedUrlChange = onFeedUrlChange,
+                feedError = feedError,
+                onSaveFeed = onSaveFeed,
+                onAddFeed = onAddFeed,
+                onRemoveFeed = onRemoveFeed,
+                calendarUrl = calendarUrl,
+                onCalendarUrlChange = onCalendarUrlChange,
+                calendarError = calendarError,
+                onSaveCalendar = onSaveCalendar,
+                calDavUrl = calDavUrl,
+                onCalDavUrlChange = onCalDavUrlChange,
+                calDavUsername = calDavUsername,
+                onCalDavUsernameChange = onCalDavUsernameChange,
+                calDavPassword = calDavPassword,
+                onCalDavPasswordChange = onCalDavPasswordChange,
+                calDavError = calDavError,
+                onSaveCalDav = onSaveCalDav,
+                generationTime = generationTime,
+                onGenerationTimeChange = onGenerationTimeChange,
+                generationTimeError = generationTimeError,
+                onSaveGenerationTime = onSaveGenerationTime,
+                timezone = timezone,
+                onTimezoneChange = onTimezoneChange,
+                onSaveTimezone = onSaveTimezone,
+                aiProvider = aiProvider,
+                geminiKey = geminiKey,
+                onGeminiKeyChange = onGeminiKeyChange,
+                onSaveGeminiKey = onSaveGeminiKey,
+                sharedToken = sharedToken,
+                onSharedTokenChange = onSharedTokenChange,
+                onSaveSharedToken = onSaveSharedToken,
+                topics = topics,
+                onOpenInterests = onOpenInterests,
+                groupFocuses = groupFocuses,
+                onGroupPlaced = { group, top -> groupTops[group] = top },
+                modifier = formModifier,
             )
         }
-        labeledField(
-            "Shared token",
-            sharedToken,
-            onSharedTokenChange,
-            null,
-            KeyboardType.Text,
-            ImeAction.Done,
-            onSaveSharedToken,
-            controlHeight,
-        )
-        Row(
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = controlHeight)
-                .clickable(role = Role.Button, onClick = onOpenInterests),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(top = Space.s8),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Text(text = "Interests", style = typography.body.copy(color = NewsprintColors.ink))
-        }
-        HorizontalDivider(thickness = 1.dp, color = NewsprintColors.rule)
-        Button(
-            onClick = onGenerate,
-            enabled = !generating,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = controlHeight),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = NewsprintColors.ink,
-                contentColor = NewsprintColors.paper,
-            ),
-            shape = RoundedCornerShape(4.dp),
-        ) {
-            Text(
-                text = if (generating) "Setting today's edition." else "Generate today's edition",
-                style = typography.body.copy(color = NewsprintColors.paper),
-            )
-        }
-        OutlinedButton(
-            onClick = onBack,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = controlHeight),
-            border = BorderStroke(1.dp, NewsprintColors.ink),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = NewsprintColors.paper,
-                contentColor = NewsprintColors.ink,
-            ),
-            shape = RoundedCornerShape(4.dp),
-        ) {
-            Text(text = "Return to the edition", style = typography.body.copy(color = NewsprintColors.ink))
+            if (adminUsesMasterDetail(widthClass)) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = AdminIndexWidth + Space.s16 + AdminFormMaxWidth)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s16),
+                ) {
+                    AdminGroupIndex(
+                        activeGroup = activeGroup,
+                        onSelect = { group ->
+                            scope.launch { jumpToGroup(group) }
+                        },
+                        modifier = Modifier
+                            .width(AdminIndexWidth)
+                            .stickyInScroll(scrollState, Space.s4),
+                    )
+                    formContent(
+                        Modifier
+                            .weight(1f)
+                            .widthIn(max = AdminFormMaxWidth),
+                    )
+                }
+            } else {
+                formContent(
+                    Modifier
+                        .widthIn(max = AdminFormMaxWidth)
+                        .fillMaxWidth(),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun feedList(
+private fun AdminGroupIndex(
+    activeGroup: AdminGroup,
+    onSelect: (AdminGroup) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MatutineTheme.colors
+    val inputKind = LocalInputKind.current
+    val rowHeight = controlHeight(inputKind)
+    val groups = AdminGroup.entries
+    val activeIndex = groups.indexOf(activeGroup).coerceAtLeast(0)
+    val washOffset by animateDpAsState(
+        targetValue = rowHeight * activeIndex,
+        animationSpec = tween(MatutineMotion.glide),
+        label = "adminIndexWash",
+    )
+
+    Box(modifier = modifier) {
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(0, washOffset.roundToPx()) }
+                .fillMaxWidth()
+                .height(rowHeight)
+                .background(colors.glide, MatutineShapes.sm),
+        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            groups.forEach { group ->
+                AdminGroupIndexRow(
+                    group = group,
+                    active = group == activeGroup,
+                    height = rowHeight,
+                    onClick = { onSelect(group) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminGroupIndexRow(
+    group: AdminGroup,
+    active: Boolean,
+    height: Dp,
+    onClick: () -> Unit,
+) {
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    val inputKind = LocalInputKind.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pointer = inputKind == InputKind.Pointer
+    val none = colors.surf.copy(alpha = 0f)
+    val targetFill = when {
+        active -> none
+        pressed && pointer -> colors.press
+        hovered && pointer -> colors.surf
+        else -> none
+    }
+    val fill = animateColorAsState(targetFill, animationSpec = tween(MatutineMotion.fast), label = "indexRowFill")
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = height)
+            .focusRing(MatutineShapes.sm)
+            .clip(MatutineShapes.sm)
+            .drawBehind { drawRect(fill.value) }
+            .pointerHoverIcon(PointerIcon.Hand)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = if (inputKind == InputKind.Touch) LocalIndication.current else null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { selected = active }
+            .padding(horizontal = Space.s3),
+        horizontalArrangement = Arrangement.spacedBy(Space.s2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = group.title,
+            style = if (active) type.controlStrong else type.control,
+            color = colors.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (pointer) {
+            KeyHint(keys = listOf(group.keyNumber))
+        }
+    }
+}
+
+@Composable
+private fun AdminForm(
+    loading: Boolean,
     feedUrls: List<String>,
     onFeedUrlChange: (Int, String) -> Unit,
     feedError: String?,
     onSaveFeed: () -> Unit,
     onAddFeed: () -> Unit,
     onRemoveFeed: (Int) -> Unit,
-    controlHeight: androidx.compose.ui.unit.Dp,
+    calendarUrl: String,
+    onCalendarUrlChange: (String) -> Unit,
+    calendarError: String?,
+    onSaveCalendar: () -> Unit,
+    calDavUrl: String,
+    onCalDavUrlChange: (String) -> Unit,
+    calDavUsername: String,
+    onCalDavUsernameChange: (String) -> Unit,
+    calDavPassword: String,
+    onCalDavPasswordChange: (String) -> Unit,
+    calDavError: String?,
+    onSaveCalDav: () -> Unit,
+    generationTime: String,
+    onGenerationTimeChange: (String) -> Unit,
+    generationTimeError: String?,
+    onSaveGenerationTime: () -> Unit,
+    timezone: String,
+    onTimezoneChange: (String) -> Unit,
+    onSaveTimezone: () -> Unit,
+    aiProvider: String,
+    geminiKey: String,
+    onGeminiKeyChange: (String) -> Unit,
+    onSaveGeminiKey: () -> Unit,
+    sharedToken: String,
+    onSharedTokenChange: (String) -> Unit,
+    onSaveSharedToken: () -> Unit,
+    topics: List<String>,
+    onOpenInterests: () -> Unit,
+    groupFocuses: Map<AdminGroup, FocusRequester>,
+    onGroupPlaced: (AdminGroup, Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val typography = LocalMatutineEditionTypography.current
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
+    val inputKind = LocalInputKind.current
+    var geminiSaved by remember { mutableStateOf(false) }
+    var geminiSaveEvent by remember { mutableIntStateOf(0) }
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier.then(if (loading) Modifier.skeletonContainer() else Modifier),
     ) {
-        Text(text = "Feed", style = typography.body.copy(color = NewsprintColors.ink))
-        feedUrls.forEachIndexed { index, url ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    adminField(
-                        url,
-                        { onFeedUrlChange(index, it) },
-                        feedError != null,
-                        KeyboardType.Uri,
-                        ImeAction.Done,
-                        onSaveFeed,
+        // 1. Sources
+        AdminGroupBlock(
+            group = AdminGroup.Sources,
+            first = true,
+            focusRequester = groupFocuses.getValue(AdminGroup.Sources),
+            onPlaced = onGroupPlaced,
+        ) {
+            SubHeader(NEWS_LABEL)
+            if (loading) {
+                SkeletonFieldGroup(count = 1)
+            } else {
+                AdminFeedFields(
+                    feedUrls = feedUrls,
+                    onFeedUrlChange = onFeedUrlChange,
+                    feedError = feedError,
+                    onSaveFeed = onSaveFeed,
+                    onAddFeed = onAddFeed,
+                    onRemoveFeed = onRemoveFeed,
+                )
+            }
+            SubHeader(CALENDARS_LABEL)
+            if (loading) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
+                    SkeletonFieldGroup(count = 1)
+                    Text(
+                        text = CALDAV_LABEL,
+                        style = type.sub,
+                        color = colors.ink,
+                        modifier = Modifier.semantics { heading() },
                     )
+                    SkeletonFieldGroup(count = 3)
                 }
-                OutlinedButton(
-                    onClick = { onRemoveFeed(index) },
-                    modifier = Modifier.heightIn(min = controlHeight),
-                    border = BorderStroke(1.dp, NewsprintColors.ink),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = NewsprintColors.paper,
-                        contentColor = NewsprintColors.ink,
-                    ),
-                    shape = RoundedCornerShape(4.dp),
-                ) {
-                    Text(text = "Remove", style = typography.body.copy(color = NewsprintColors.ink))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
+                    AppTextField(
+                        value = calendarUrl,
+                        onValueChange = onCalendarUrlChange,
+                        label = CALENDAR_LINK_LABEL,
+                        error = calendarError,
+                        placeholder = CALENDAR_LINK_PLACEHOLDER,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                        onDone = onSaveCalendar,
+                        modifier = Modifier.reportsTextFocusWithin(),
+                    )
+                    DataCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = CALDAV_LABEL,
+                            style = type.sub,
+                            color = colors.ink,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        AppTextField(
+                            value = calDavUrl,
+                            onValueChange = onCalDavUrlChange,
+                            label = CALDAV_URL_LABEL,
+                            placeholder = CALDAV_URL_PLACEHOLDER,
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next,
+                            modifier = Modifier.reportsTextFocusWithin(),
+                        )
+                        AppTextField(
+                            value = calDavUsername,
+                            onValueChange = onCalDavUsernameChange,
+                            label = CALDAV_USERNAME_LABEL,
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Next,
+                            modifier = Modifier.reportsTextFocusWithin(),
+                        )
+                        AppTextField(
+                            value = calDavPassword,
+                            onValueChange = onCalDavPasswordChange,
+                            label = CALDAV_PASSWORD_LABEL,
+                            error = calDavError,
+                            password = true,
+                            imeAction = ImeAction.Done,
+                            onDone = onSaveCalDav,
+                            modifier = Modifier.reportsTextFocusWithin(),
+                        )
+                    }
                 }
             }
         }
-        if (feedError != null) {
-            Text(text = feedError, style = typography.body.copy(color = NewsprintColors.error))
+
+        // 2. Morning edition
+        AdminGroupBlock(
+            group = AdminGroup.MorningEdition,
+            first = false,
+            focusRequester = groupFocuses.getValue(AdminGroup.MorningEdition),
+            onPlaced = onGroupPlaced,
+        ) {
+            if (loading) {
+                SkeletonFieldGroup(count = 2)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
+                    AppTextField(
+                        value = generationTime,
+                        onValueChange = onGenerationTimeChange,
+                        label = GENERATION_TIME_LABEL,
+                        error = generationTimeError,
+                        placeholder = GENERATION_TIME_PLACEHOLDER,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Done,
+                        onDone = onSaveGenerationTime,
+                        modifier = Modifier.reportsTextFocusWithin(),
+                    )
+                    AppTextField(
+                        value = timezone,
+                        onValueChange = onTimezoneChange,
+                        label = TIMEZONE_LABEL,
+                        placeholder = TIMEZONE_PLACEHOLDER,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Done,
+                        onDone = onSaveTimezone,
+                        modifier = Modifier.reportsTextFocusWithin(),
+                    )
+                }
+            }
         }
-        OutlinedButton(
-            onClick = onAddFeed,
+
+        // 3. Briefing
+        AdminGroupBlock(
+            group = AdminGroup.Briefing,
+            first = false,
+            focusRequester = groupFocuses.getValue(AdminGroup.Briefing),
+            onPlaced = onGroupPlaced,
+            trailing = { SavedIndicator(visible = geminiSaved, eventKey = geminiSaveEvent) },
+        ) {
+            if (loading) {
+                SkeletonFieldGroup(count = 2)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
+                    AppTextField(
+                        value = aiProvider,
+                        onValueChange = {},
+                        label = AI_PROVIDER_LABEL,
+                        readOnly = true,
+                    )
+                    AppTextField(
+                        value = geminiKey,
+                        onValueChange = {
+                            geminiSaved = false
+                            onGeminiKeyChange(it)
+                        },
+                        label = GEMINI_KEY_LABEL,
+                        help = GEMINI_KEY_HELP,
+                        password = true,
+                        imeAction = ImeAction.Done,
+                        onDone = {
+                            onSaveGeminiKey()
+                            geminiSaveEvent += 1
+                            geminiSaved = true
+                        },
+                        modifier = Modifier.reportsTextFocusWithin(),
+                    )
+                }
+            }
+        }
+
+        // 4. Shared token
+        AdminGroupBlock(
+            group = AdminGroup.SharedToken,
+            first = false,
+            focusRequester = groupFocuses.getValue(AdminGroup.SharedToken),
+            onPlaced = onGroupPlaced,
+        ) {
+            if (loading) {
+                SkeletonFieldGroup(count = 1)
+            } else {
+                AppTextField(
+                    value = sharedToken,
+                    onValueChange = onSharedTokenChange,
+                    label = TOKEN_LABEL,
+                    password = true,
+                    imeAction = ImeAction.Done,
+                    onDone = onSaveSharedToken,
+                    modifier = Modifier.reportsTextFocusWithin(),
+                )
+            }
+        }
+
+        // 5. Interests
+        AdminGroupBlock(
+            group = AdminGroup.Interests,
+            first = false,
+            focusRequester = groupFocuses.getValue(AdminGroup.Interests),
+            onPlaced = onGroupPlaced,
+        ) {
+            if (loading) {
+                SkeletonBlock(
+                    width = null,
+                    height = controlHeight(inputKind),
+                    shape = MatutineShapes.full,
+                    modifier = Modifier.fillMaxWidth(SKELETON_CHIP_ROW_FRACTION),
+                )
+            } else {
+                ChipSummaryRow(
+                    chips = adminTopicChips(topics),
+                    emptyLabel = NO_TOPICS_YET,
+                    contentDescription = INTERESTS_LABEL,
+                    onClick = onOpenInterests,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminGroupBlock(
+    group: AdminGroup,
+    first: Boolean,
+    focusRequester: FocusRequester,
+    onPlaced: (AdminGroup, Int) -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val anchor = LocalShellContentAnchor.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (!first) {
+            Spacer(Modifier.height(Space.s8))
+            Hairline()
+            Spacer(Modifier.height(Space.s8))
+        }
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = controlHeight),
-            border = BorderStroke(1.dp, NewsprintColors.ink),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = NewsprintColors.paper,
-                contentColor = NewsprintColors.ink,
-            ),
-            shape = RoundedCornerShape(4.dp),
+                .onGloballyPositioned { coordinates ->
+                    val contentCoords = anchor?.coordinates
+                    if (contentCoords != null && contentCoords.isAttached && coordinates.isAttached) {
+                        val top = contentCoords.localPositionOf(coordinates, Offset.Zero).y.roundToInt()
+                        onPlaced(group, top)
+                    }
+                }
+                .focusRing(MatutineShapes.sm)
+                .focusRequester(focusRequester)
+                .focusable(),
         ) {
-            Text(text = "Add another", style = typography.body.copy(color = NewsprintColors.ink))
+            GroupHeader(
+                text = group.title,
+                keyHint = group.keyNumber,
+                trailing = trailing,
+                first = true,
+            )
         }
+        content()
     }
 }
 
 @Composable
-private fun labeledField(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    error: String?,
-    keyboardType: KeyboardType,
-    imeAction: ImeAction,
-    onDone: () -> Unit,
-    controlHeight: androidx.compose.ui.unit.Dp,
+private fun AdminFeedFields(
+    feedUrls: List<String>,
+    onFeedUrlChange: (Int, String) -> Unit,
+    feedError: String?,
+    onSaveFeed: () -> Unit,
+    onAddFeed: () -> Unit,
+    onRemoveFeed: (Int) -> Unit,
 ) {
-    val typography = LocalMatutineEditionTypography.current
+    val colors = MatutineTheme.colors
+    val type = MatutineTheme.type
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.s3),
     ) {
-        Text(text = label, style = typography.body.copy(color = NewsprintColors.ink))
-        adminField(value, onValueChange, error != null, keyboardType, imeAction, onDone)
-        if (error != null) {
-            Text(text = error, style = typography.body.copy(color = NewsprintColors.error))
+        if (feedUrls.isEmpty()) {
+            DataCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = NO_FEEDS_YET,
+                    style = type.ui,
+                    color = colors.ink2,
+                )
+            }
+        } else {
+            Text(
+                text = FEED_LABEL,
+                style = type.meta,
+                color = colors.ink,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            feedUrls.forEachIndexed { index, url ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppTextField(
+                        value = url,
+                        onValueChange = { onFeedUrlChange(index, it) },
+                        label = if (feedUrls.size == 1) FEED_LABEL else "$FEED_LABEL ${index + 1}",
+                        showLabel = false,
+                        placeholder = FEED_PLACEHOLDER,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                        onDone = onSaveFeed,
+                        modifier = Modifier.weight(1f).reportsTextFocusWithin(),
+                    )
+                    SecondaryButton(
+                        text = REMOVE_LABEL,
+                        onClick = { onRemoveFeed(index) },
+                        icon = MatutineIcons.Trash,
+                    )
+                }
+            }
+            if (!feedError.isNullOrBlank()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Space.s2),
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                ) {
+                    Icon(
+                        imageVector = MatutineIcons.Alert,
+                        contentDescription = null,
+                        tint = colors.sig,
+                        modifier = Modifier.padding(top = Space.s1 / 2).size(Space.s4),
+                    )
+                    Text(text = feedError, style = type.meta, color = colors.sig)
+                }
+            }
+        }
+        SecondaryButton(
+            text = ADD_ANOTHER_LABEL,
+            onClick = onAddFeed,
+            icon = MatutineIcons.Plus,
+        )
+    }
+}
+
+@Composable
+private fun SkeletonFieldGroup(count: Int) {
+    val labelHeight = lineHeightDp(MatutineTheme.type.meta)
+    val boxHeight = fieldHeight(LocalInputKind.current)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Space.s4),
+    ) {
+        repeat(count) {
+            Column(verticalArrangement = Arrangement.spacedBy(Space.s2)) {
+                SkeletonBlock(
+                    width = null,
+                    height = labelHeight,
+                    modifier = Modifier.fillMaxWidth(SKELETON_LABEL_FRACTION),
+                )
+                SkeletonBlock(
+                    width = null,
+                    height = boxHeight,
+                    shape = MatutineShapes.sm,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun adminField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    isError: Boolean,
-    keyboardType: KeyboardType,
-    imeAction: ImeAction,
-    onDone: () -> Unit = {},
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-) {
-    val typography = LocalMatutineEditionTypography.current
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = chromeControlMinHeight()),
-        singleLine = true,
-        isError = isError,
-        textStyle = typography.body,
-        visualTransformation = visualTransformation,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
-        shape = RoundedCornerShape(4.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NewsprintColors.ink,
-            unfocusedBorderColor = NewsprintColors.ink,
-            focusedContainerColor = NewsprintColors.field,
-            unfocusedContainerColor = NewsprintColors.field,
-            cursorColor = NewsprintColors.ink,
-            focusedTextColor = NewsprintColors.ink,
-            unfocusedTextColor = NewsprintColors.ink,
-            errorBorderColor = NewsprintColors.error,
-            errorCursorColor = NewsprintColors.error,
-            errorTextColor = NewsprintColors.ink,
-        ),
-    )
+private fun lineHeightDp(style: TextStyle): Dp = with(LocalDensity.current) { style.lineHeight.toDp() }
+
+@Composable
+private fun Modifier.reportsTextFocusWithin(): Modifier {
+    val tracker = LocalTextFocus.current
+    val state = remember { AdminTextFocusWithin() }
+    DisposableEffect(tracker) {
+        onDispose {
+            if (state.reported) tracker?.leave()
+            state.reported = false
+        }
+    }
+    return this.onFocusChanged {
+        if (it.hasFocus != state.reported) {
+            state.reported = it.hasFocus
+            if (it.hasFocus) tracker?.enter() else tracker?.leave()
+        }
+    }
+}
+
+private class AdminTextFocusWithin {
+    var reported: Boolean = false
+}
+
+private fun requestFocusQuietly(requester: FocusRequester) {
+    try {
+        requester.requestFocus()
+    } catch (_: IllegalStateException) {
+        // The target is not composed yet.
+    }
 }

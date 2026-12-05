@@ -211,6 +211,8 @@ fun ServerPaperApp(
                         generating = admin.generating,
                         onGenerate = generateFromAdmin,
                         onBack = { screen = WebPaperScreen.Edition },
+                        topics = admin.topics,
+                        loading = admin.loading,
                     )
                     WebPaperScreen.Interests -> InterestsScreen(
                         topics = admin.topics,
