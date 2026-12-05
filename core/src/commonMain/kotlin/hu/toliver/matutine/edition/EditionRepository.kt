@@ -185,7 +185,7 @@ class LocalEditionRepository(
      * URLs already stored are not fetched again. An empty list is written only when a
      * source-list document already exists, so a blank save does not create one.
      */
-    suspend fun saveFeedUrls(urls: List<String>): Result<Unit> = runCatching {
+    override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> = runCatching {
         val trimmed = urls.map { it.trim() }.filter { it.isNotEmpty() }
         val current = store.readSourceList()
         if (current == null) {
@@ -193,8 +193,7 @@ class LocalEditionRepository(
         } else if (current.feeds == trimmed) {
             return@runCatching
         }
-        val stored = current ?: SourceList()
-        val known = stored.feeds.toSet()
+        val known = current?.feeds?.toSet().orEmpty()
         for (url in trimmed) {
             if (url in known) continue
             val document = readDocument(url)
@@ -205,10 +204,17 @@ class LocalEditionRepository(
                 error(FEED_DIDNT_LOAD)
             }
         }
+        val latest = store.readSourceList()
+        if (latest == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (latest.feeds == trimmed) {
+            return@runCatching
+        }
+        val base = latest ?: SourceList()
         store.writeSourceList(
-            stored.copy(
-                id = stored.id.ifBlank { "sources" },
-                revision = stored.revision + 1,
+            base.copy(
+                id = base.id.ifBlank { "sources" },
+                revision = base.revision + 1,
                 feeds = trimmed,
             ),
         )
@@ -232,6 +238,47 @@ class LocalEditionRepository(
                 revision = current.revision + 1,
                 feeds = current.feeds,
                 calendars = listOf(trimmed),
+            ),
+        )
+    }
+
+    /**
+     * Replaces the calendar link list and leaves feeds and the CalDAV account alone.
+     * URLs already stored are not fetched again. An empty list is written only when a
+     * source-list document already exists, so a blank save does not create one.
+     */
+    override suspend fun saveCalendarUrls(urls: List<String>): Result<Unit> = runCatching {
+        val trimmed = urls.map { it.trim() }.filter { it.isNotEmpty() }
+        val current = store.readSourceList()
+        if (current == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (current.calendars == trimmed) {
+            return@runCatching
+        }
+        val known = current?.calendars?.toSet().orEmpty()
+        for (url in trimmed) {
+            if (url in known) continue
+            if (calendarUrlSendsPassword(url)) error(CALENDAR_LINK_DIDNT_OPEN)
+            val document = try {
+                readFeed(url)
+            } catch (error: Throwable) {
+                rethrowCancellation(error)
+                error(CALENDAR_LINK_DIDNT_OPEN)
+            }
+            if (!document.contains("BEGIN:VCALENDAR", ignoreCase = true)) error(CALENDAR_LINK_DIDNT_OPEN)
+        }
+        val latest = store.readSourceList()
+        if (latest == null) {
+            if (trimmed.isEmpty()) return@runCatching
+        } else if (latest.calendars == trimmed) {
+            return@runCatching
+        }
+        val base = latest ?: SourceList()
+        store.writeSourceList(
+            base.copy(
+                id = base.id.ifBlank { "sources" },
+                revision = base.revision + 1,
+                calendars = trimmed,
             ),
         )
     }
@@ -438,16 +485,17 @@ class LocalEditionRepository(
         }
     }
 
-    private suspend fun readIcsOccurrences(list: SourceList): List<CalendarOccurrence> {
-        val url = list.calendars.firstOrNull { it.isNotBlank() } ?: return emptyList()
-        if (calendarUrlSendsPassword(url)) return emptyList()
-        return try {
-            parseIcsOccurrences(readDocument(url), timeZone)
-        } catch (error: Throwable) {
-            rethrowCancellation(error)
-            emptyList()
-        }
-    }
+    private suspend fun readIcsOccurrences(list: SourceList): List<CalendarOccurrence> =
+        list.calendars
+            .filter { it.isNotBlank() && !calendarUrlSendsPassword(it) }
+            .flatMap { url ->
+                try {
+                    parseIcsOccurrences(readDocument(url), timeZone)
+                } catch (error: Throwable) {
+                    rethrowCancellation(error)
+                    emptyList()
+                }
+            }
 
     private suspend fun readDocument(url: String): String =
         try {
@@ -485,8 +533,10 @@ interface EditionRepository {
     suspend fun retrySample(): Result<Edition>
     fun savedFeedUrls(): List<String>
     suspend fun saveFeedUrl(url: String): Result<Unit>
+    suspend fun saveFeedUrls(urls: List<String>): Result<Unit>
     fun savedCalendarUrls(): List<String>
     suspend fun saveCalendarUrl(url: String): Result<Unit>
+    suspend fun saveCalendarUrls(urls: List<String>): Result<Unit>
     fun savedCalDavAccount(): CalDavAccount?
     suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit>
     fun savedTopics(): List<String>

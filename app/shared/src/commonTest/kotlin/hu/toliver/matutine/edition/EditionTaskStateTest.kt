@@ -91,9 +91,13 @@ class EditionTaskStateTest {
 
         override suspend fun saveFeedUrl(url: String): Result<Unit> = Result.success(Unit)
 
+        override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> = Result.success(Unit)
+
         override fun savedCalendarUrls(): List<String> = emptyList()
 
         override suspend fun saveCalendarUrl(url: String): Result<Unit> = Result.success(Unit)
+
+        override suspend fun saveCalendarUrls(urls: List<String>): Result<Unit> = Result.success(Unit)
 
         override fun savedCalDavAccount(): CalDavAccount? = null
 

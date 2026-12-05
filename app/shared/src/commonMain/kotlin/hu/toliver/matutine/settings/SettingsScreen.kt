@@ -55,8 +55,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +65,6 @@ import hu.toliver.matutine.edition.EDITION_THEME_LIGHT
 import hu.toliver.matutine.edition.EDITION_THEME_OPTIONS
 import hu.toliver.matutine.edition.EDITION_THEME_SYSTEM
 import hu.toliver.matutine.ui.components.AppTextField
-import hu.toliver.matutine.ui.components.DataCard
 import hu.toliver.matutine.ui.components.GroupHeader
 import hu.toliver.matutine.ui.components.KeyHint
 import hu.toliver.matutine.ui.components.KeyShortcut
@@ -87,7 +84,9 @@ import hu.toliver.matutine.ui.components.shell.KeyBinding
 import hu.toliver.matutine.ui.components.shell.LocalShellContentAnchor
 import hu.toliver.matutine.ui.components.shell.LocalTextFocus
 import hu.toliver.matutine.ui.components.shell.commandSourceOf
+import hu.toliver.matutine.ui.components.shell.queryWords
 import hu.toliver.matutine.ui.components.shell.stickyInScroll
+import hu.toliver.matutine.ui.components.shell.undoKeyBinding
 import hu.toliver.matutine.ui.icons.MatutineIcons
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
@@ -133,12 +132,6 @@ private const val SERVER_ADDRESS_LABEL = "Server address"
 private const val TOKEN_LABEL = "Token"
 private const val SAVE_SERVER_LABEL = "Save server"
 private const val FORGET_SERVER_LABEL = "Forget server"
-private const val FEED_LABEL = "Feed"
-private const val CALENDAR_LABEL = "Calendar"
-private const val CALDAV_LABEL = "CalDAV"
-private const val CALDAV_URL_LABEL = "URL"
-private const val CALDAV_USERNAME_LABEL = "Username"
-private const val CALDAV_PASSWORD_LABEL = "Password"
 private const val GEMINI_KEY_LABEL = "Gemini key"
 private const val GEMINI_KEY_HELP = "Without a key, the briefing is assembled from headlines."
 private const val INTERESTS_LABEL = "Interests"
@@ -146,10 +139,17 @@ private const val NOTIFICATION_TIME_LABEL = "Notification time"
 private const val NOTIFICATION_TEXT_LABEL = "Notification text"
 private const val THEME_LABEL = "Theme"
 private const val LAYOUT_LABEL = "Layout"
+private const val UNDO_LABEL = "Undo"
 
 private const val THEME_DARK_COMMAND = "Theme: Dark"
 private const val THEME_LIGHT_COMMAND = "Theme: Light"
 private const val THEME_SYSTEM_COMMAND = "Theme: Follow system"
+private const val GO_TO_SOURCE_PREFIX = "Go to: "
+private const val ADD_A_FEED_COMMAND_PREFIX = "Add a feed: "
+private const val OpenQuote = "“"
+private const val CloseQuote = "”"
+
+internal const val MaxDynamicSourceRows: Int = 3
 
 internal val GenerateEditionShortcut = KeyShortcut(key = Key.Enter, ctrl = true, label = "Ctrl Enter")
 internal val ReturnToEditionShortcut = KeyShortcut(key = Key.Escape, label = "Esc")
@@ -259,13 +259,68 @@ internal fun settingsKeyBindings(
     onJumpToGroup: (SettingsGroupId) -> Unit,
     onGenerate: () -> Unit,
     onBack: () -> Unit,
+    onUndo: (() -> Unit)? = null,
 ): List<KeyBinding> = buildList {
     groups.forEachIndexed { index, group ->
         val shortcut = digitKeyShortcut(index + 1) ?: return@forEachIndexed
         add(KeyBinding(shortcut, GO_TO_SECTION_LABEL, enabled = true) { onJumpToGroup(group) })
     }
     add(KeyBinding(GenerateEditionShortcut, GENERATE_EDITION_LABEL, enabled = true, run = onGenerate))
+    add(undoKeyBinding(label = UNDO_LABEL, enabled = onUndo != null) { onUndo?.invoke() })
     add(KeyBinding(ReturnToEditionShortcut, RETURN_TO_EDITION_LABEL, enabled = true, run = onBack))
+}
+
+internal fun isFeedAddressQuery(trimmed: String): Boolean =
+    trimmed.contains('.') && trimmed.none { it.isWhitespace() } && trimmed.any { it != '.' }
+
+internal fun settingsDynamicCommands(
+    sources: List<SettingsSourceTarget>,
+    onGoToSource: (SettingsSourceTarget) -> Unit,
+    onAddFeed: ((String) -> Unit)?,
+    query: String,
+): List<Command> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    val stripped = when {
+        trimmed.equals("go", ignoreCase = true) ||
+            trimmed.equals("go to", ignoreCase = true) ||
+            trimmed.equals("go to:", ignoreCase = true) -> ""
+        else -> trimmed
+            .replace(Regex("^go\\s+to:?\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^go\\s+", RegexOption.IGNORE_CASE), "")
+            .trim()
+    }
+    val words = queryWords(stripped)
+    return buildList {
+        if (words.isNotEmpty()) {
+            sources
+                .filter { source ->
+                    val haystack = "${source.name} ${source.address}".lowercase()
+                    words.all { it in haystack }
+                }
+                .take(MaxDynamicSourceRows)
+                .forEach { source ->
+                    add(
+                        Command(
+                            id = "goto-source-${source.key}",
+                            label = GO_TO_SOURCE_PREFIX + source.name,
+                            icon = source.icon,
+                            run = { onGoToSource(source) },
+                        ),
+                    )
+                }
+        }
+        if (onAddFeed != null && isFeedAddressQuery(trimmed)) {
+            add(
+                Command(
+                    id = "add-feed-query",
+                    label = ADD_A_FEED_COMMAND_PREFIX + OpenQuote + trimmed + CloseQuote,
+                    icon = MatutineIcons.Plus,
+                    run = { onAddFeed(trimmed) },
+                ),
+            )
+        }
+    }
 }
 
 internal fun settingsCommandSource(
@@ -275,6 +330,9 @@ internal fun settingsCommandSource(
     onBack: () -> Unit,
     currentThemeId: String?,
     onSelectTheme: ((String) -> Unit)?,
+    sources: List<SettingsSourceTarget> = emptyList(),
+    onGoToSource: (SettingsSourceTarget) -> Unit = {},
+    onAddFeed: ((String) -> Unit)? = null,
 ): CommandSource {
     val commands = buildList {
         add(
@@ -335,7 +393,9 @@ internal fun settingsCommandSource(
                 }
         }
     }
-    return commandSourceOf(commands)
+    return commandSourceOf(commands) { query ->
+        settingsDynamicCommands(sources, onGoToSource, onAddFeed, query)
+    }
 }
 
 @Composable
@@ -386,6 +446,25 @@ fun SettingsScreen(
     showInterests: Boolean = true,
     showThemePicker: Boolean = editionThemeId != null && onEditionThemeSelect != null,
     initialSection: String? = null,
+    onInitialSectionHandled: () -> Unit = {},
+    feedUrls: List<String> = listOfNotNull(feedUrl.trim().takeIf { it.isNotEmpty() }),
+    addingFeed: Boolean = false,
+    newFeedUrls: Set<String> = emptySet(),
+    onAddFeed: ((String) -> Unit)? = null,
+    onRemoveFeed: (Int) -> Unit = {},
+    onRestoreFeed: (Int, String) -> Unit = { _, _ -> },
+    calendarUrls: List<String> = listOfNotNull(calendarUrl.trim().takeIf { it.isNotEmpty() }),
+    addingCalendar: Boolean = false,
+    newCalendarUrls: Set<String> = emptySet(),
+    onAddCalendar: ((String) -> Unit)? = null,
+    onRemoveCalendar: (Int) -> Unit = {},
+    onRestoreCalendar: (Int, String) -> Unit = { _, _ -> },
+    savedCalDavUrl: String? = null,
+    onCancelCalDav: () -> Unit = {},
+    sourcesSaveCount: Int = 0,
+    showPhoneCalendar: Boolean = false,
+    calendarPermissionOff: Boolean = false,
+    onOpenCalendarPermission: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val hasNotificationTime =
@@ -422,11 +501,24 @@ fun SettingsScreen(
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     val groupTitleTops = remember(groups) { mutableStateMapOf<SettingsGroupId, Float>() }
+    val sourceRowTops = remember(groups) { mutableStateMapOf<String, Float>() }
     val headerFocusRequesters = remember(groups) { groups.associateWith { FocusRequester() } }
     var activeGroup by remember(groups) { mutableStateOf(groups.firstOrNull()) }
     var pinnedGroup by remember(groups) { mutableStateOf<SettingsGroupId?>(null) }
     var jumpedGroup by remember(groups) { mutableStateOf<SettingsGroupId?>(null) }
     var programmaticScroll by remember { mutableStateOf(false) }
+    var expandedSourceKey by remember { mutableStateOf<String?>(null) }
+    var activeUndo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val fallbackSavedCalDavUrl = remember { calDavUrl.trim() }
+    val effectiveSavedCalDavUrl = savedCalDavUrl ?: fallbackSavedCalDavUrl
+    val effectiveAddFeed: (String) -> Unit = onAddFeed ?: { url ->
+        onFeedUrlChange(url)
+        onSaveFeed()
+    }
+    val effectiveAddCalendar: (String) -> Unit = onAddCalendar ?: { url ->
+        onCalendarUrlChange(url)
+        onSaveCalendar()
+    }
 
     val topMarginPx = with(density) { Space.s8.toPx() }
     val scrollThresholdPx = with(density) { Space.s16.toPx() }
@@ -458,6 +550,31 @@ fun SettingsScreen(
         }
     }
 
+    val goToSource: (SettingsSourceTarget) -> Unit = { target ->
+        expandedSourceKey = target.key
+        pinnedGroup = SettingsGroupId.Sources
+        activeGroup = SettingsGroupId.Sources
+        scope.launch {
+            programmaticScroll = true
+            try {
+                withFrameNanos { }
+                val rowTop = sourceRowTops[target.key] ?: groupTitleTops[SettingsGroupId.Sources]
+                if (rowTop != null) {
+                    val scrollTarget = settingsJumpScrollTarget(rowTop, topMarginPx, scrollState.maxValue)
+                    if (scrollTarget != scrollState.value) {
+                        if (reducedMotion) {
+                            scrollState.scrollTo(scrollTarget)
+                        } else {
+                            scrollState.animateScrollTo(scrollTarget, glideSpec)
+                        }
+                    }
+                }
+            } finally {
+                programmaticScroll = false
+            }
+        }
+    }
+
     LaunchedEffect(groups, scrollState) {
         snapshotFlow { scrollState.value to scrollState.isScrollInProgress }
             .collect { (scrollY, inProgress) ->
@@ -473,15 +590,29 @@ fun SettingsScreen(
             }
     }
 
+    val currentOnInitialSectionHandled by rememberUpdatedState(onInitialSectionHandled)
     LaunchedEffect(initialSection, groups) {
-        val target = resolveSettingsSection(initialSection, groups) ?: return@LaunchedEffect
-        snapshotFlow { groupTitleTops[target] to scrollState.maxValue }
-            .first { (top, max) -> top != null && max != Int.MAX_VALUE }
-        jumpToGroup(target)
+        if (initialSection.isNullOrBlank()) return@LaunchedEffect
+        val target = resolveSettingsSection(initialSection, groups)
+        if (target != null) {
+            snapshotFlow { groupTitleTops[target] to scrollState.maxValue }
+                .first { (top, max) -> top != null && max != Int.MAX_VALUE }
+            jumpToGroup(target)
+        }
+        currentOnInitialSectionHandled()
     }
 
     var briefingSaveEvent by remember { mutableIntStateOf(0) }
     var briefingSaved by remember { mutableStateOf(false) }
+
+    val sourcesVisible = SettingsGroupId.Sources in groups
+    val sourceTargets = remember(sourcesVisible, feedUrls, calendarUrls, effectiveSavedCalDavUrl) {
+        if (sourcesVisible) {
+            buildSettingsSourceTargets(feedUrls, calendarUrls, effectiveSavedCalDavUrl)
+        } else {
+            emptyList()
+        }
+    }
 
     val keys = if (pointer) {
         settingsKeyBindings(
@@ -489,6 +620,7 @@ fun SettingsScreen(
             onJumpToGroup = jumpToGroup,
             onGenerate = onGenerate,
             onBack = onBack,
+            onUndo = activeUndo,
         )
     } else {
         emptyList()
@@ -501,6 +633,16 @@ fun SettingsScreen(
             onBack = onBack,
             currentThemeId = if (hasThemePicker) editionThemeId else null,
             onSelectTheme = if (hasThemePicker) onEditionThemeSelect else null,
+            sources = sourceTargets,
+            onGoToSource = goToSource,
+            onAddFeed = if (sourcesVisible) {
+                { url ->
+                    jumpToGroup(SettingsGroupId.Sources)
+                    effectiveAddFeed(url)
+                }
+            } else {
+                null
+            },
         )
     } else {
         CommandSource.None
@@ -510,6 +652,7 @@ fun SettingsScreen(
         SettingsFormState(
             groups = groups,
             groupTitleTops = groupTitleTops,
+            sourceRowTops = sourceRowTops,
             headerFocusRequesters = headerFocusRequesters,
             jumpedGroup = jumpedGroup,
             onClearJumpedGroup = { group -> if (jumpedGroup == group) jumpedGroup = null },
@@ -520,14 +663,21 @@ fun SettingsScreen(
             onServerTokenChange = onServerTokenChange,
             onSaveServer = onSaveServer,
             onForgetServer = onForgetServer,
-            feedUrl = feedUrl,
-            onFeedUrlChange = onFeedUrlChange,
+            feedUrls = feedUrls,
+            addingFeed = addingFeed,
+            newFeedUrls = newFeedUrls,
             feedError = feedError,
-            onSaveFeed = onSaveFeed,
-            calendarUrl = calendarUrl,
-            onCalendarUrlChange = onCalendarUrlChange,
+            onAddFeed = effectiveAddFeed,
+            onRemoveFeed = onRemoveFeed,
+            onRestoreFeed = onRestoreFeed,
+            calendarUrls = calendarUrls,
+            addingCalendar = addingCalendar,
+            newCalendarUrls = newCalendarUrls,
             calendarError = calendarError,
-            onSaveCalendar = onSaveCalendar,
+            onAddCalendar = effectiveAddCalendar,
+            onRemoveCalendar = onRemoveCalendar,
+            onRestoreCalendar = onRestoreCalendar,
+            savedCalDavUrl = effectiveSavedCalDavUrl,
             calDavUrl = calDavUrl,
             onCalDavUrlChange = onCalDavUrlChange,
             calDavUsername = calDavUsername,
@@ -536,6 +686,14 @@ fun SettingsScreen(
             onCalDavPasswordChange = onCalDavPasswordChange,
             calDavError = calDavError,
             onSaveCalDav = onSaveCalDav,
+            onCancelCalDav = onCancelCalDav,
+            sourcesSaveCount = sourcesSaveCount,
+            showPhoneCalendar = showPhoneCalendar,
+            calendarPermissionOff = calendarPermissionOff,
+            onOpenCalendarPermission = onOpenCalendarPermission,
+            expandedSourceKey = expandedSourceKey,
+            onExpandedSourceKeyChange = { expandedSourceKey = it },
+            onActiveUndoChange = { activeUndo = it },
             geminiKey = geminiKey,
             onGeminiKeyChange = onGeminiKeyChange,
             onSaveGeminiKey = {
@@ -605,17 +763,30 @@ fun SettingsScreen(
                                 onForgetServer = state.onForgetServer,
                             )
                             SettingsGroupId.Sources -> SourcesGroup(
-                                keyHint = keyHint,
-                                isFirst = isFirst,
-                                anchorModifier = anchorModifier,
-                                feedUrl = state.feedUrl,
-                                onFeedUrlChange = state.onFeedUrlChange,
+                                headerSlot = { trailing ->
+                                    SettingsGroupHeader(
+                                        group = SettingsGroupId.Sources,
+                                        keyHint = keyHint,
+                                        isFirst = isFirst,
+                                        anchorModifier = anchorModifier,
+                                        trailing = trailing,
+                                    )
+                                },
+                                feedUrls = state.feedUrls,
+                                addingFeed = state.addingFeed,
+                                newFeedUrls = state.newFeedUrls,
                                 feedError = state.feedError,
-                                onSaveFeed = state.onSaveFeed,
-                                calendarUrl = state.calendarUrl,
-                                onCalendarUrlChange = state.onCalendarUrlChange,
+                                onAddFeed = state.onAddFeed,
+                                onRemoveFeed = state.onRemoveFeed,
+                                onRestoreFeed = state.onRestoreFeed,
+                                calendarUrls = state.calendarUrls,
+                                addingCalendar = state.addingCalendar,
+                                newCalendarUrls = state.newCalendarUrls,
                                 calendarError = state.calendarError,
-                                onSaveCalendar = state.onSaveCalendar,
+                                onAddCalendar = state.onAddCalendar,
+                                onRemoveCalendar = state.onRemoveCalendar,
+                                onRestoreCalendar = state.onRestoreCalendar,
+                                savedCalDavUrl = state.savedCalDavUrl,
                                 calDavUrl = state.calDavUrl,
                                 onCalDavUrlChange = state.onCalDavUrlChange,
                                 calDavUsername = state.calDavUsername,
@@ -624,6 +795,15 @@ fun SettingsScreen(
                                 onCalDavPasswordChange = state.onCalDavPasswordChange,
                                 calDavError = state.calDavError,
                                 onSaveCalDav = state.onSaveCalDav,
+                                onCancelCalDav = state.onCancelCalDav,
+                                sourcesSaveCount = state.sourcesSaveCount,
+                                showPhoneCalendar = state.showPhoneCalendar,
+                                calendarPermissionOff = state.calendarPermissionOff,
+                                onOpenCalendarPermission = state.onOpenCalendarPermission,
+                                expandedSourceKey = state.expandedSourceKey,
+                                onExpandedSourceKeyChange = state.onExpandedSourceKeyChange,
+                                sourceRowTops = state.sourceRowTops,
+                                onActiveUndoChange = state.onActiveUndoChange,
                             )
                             SettingsGroupId.Briefing -> BriefingGroup(
                                 keyHint = keyHint,
@@ -754,6 +934,7 @@ fun SettingsScreen(
 private data class SettingsFormState(
     val groups: List<SettingsGroupId>,
     val groupTitleTops: MutableMap<SettingsGroupId, Float>,
+    val sourceRowTops: MutableMap<String, Float>,
     val headerFocusRequesters: Map<SettingsGroupId, FocusRequester>,
     val jumpedGroup: SettingsGroupId?,
     val onClearJumpedGroup: (SettingsGroupId) -> Unit,
@@ -764,14 +945,21 @@ private data class SettingsFormState(
     val onServerTokenChange: (String) -> Unit,
     val onSaveServer: () -> Unit,
     val onForgetServer: (() -> Unit)?,
-    val feedUrl: String,
-    val onFeedUrlChange: (String) -> Unit,
+    val feedUrls: List<String>,
+    val addingFeed: Boolean,
+    val newFeedUrls: Set<String>,
     val feedError: String?,
-    val onSaveFeed: () -> Unit,
-    val calendarUrl: String,
-    val onCalendarUrlChange: (String) -> Unit,
+    val onAddFeed: (String) -> Unit,
+    val onRemoveFeed: (Int) -> Unit,
+    val onRestoreFeed: (Int, String) -> Unit,
+    val calendarUrls: List<String>,
+    val addingCalendar: Boolean,
+    val newCalendarUrls: Set<String>,
     val calendarError: String?,
-    val onSaveCalendar: () -> Unit,
+    val onAddCalendar: (String) -> Unit,
+    val onRemoveCalendar: (Int) -> Unit,
+    val onRestoreCalendar: (Int, String) -> Unit,
+    val savedCalDavUrl: String,
     val calDavUrl: String,
     val onCalDavUrlChange: (String) -> Unit,
     val calDavUsername: String,
@@ -780,6 +968,14 @@ private data class SettingsFormState(
     val onCalDavPasswordChange: (String) -> Unit,
     val calDavError: String?,
     val onSaveCalDav: () -> Unit,
+    val onCancelCalDav: () -> Unit,
+    val sourcesSaveCount: Int,
+    val showPhoneCalendar: Boolean,
+    val calendarPermissionOff: Boolean,
+    val onOpenCalendarPermission: () -> Unit,
+    val expandedSourceKey: String?,
+    val onExpandedSourceKeyChange: (String?) -> Unit,
+    val onActiveUndoChange: ((() -> Unit)?) -> Unit,
     val geminiKey: String,
     val onGeminiKeyChange: (String) -> Unit,
     val onSaveGeminiKey: () -> Unit,
@@ -930,7 +1126,7 @@ private fun ServerGroup(
                 error = serverAddressError,
                 keyboardType = KeyboardType.Uri,
                 imeAction = ImeAction.Next,
-                modifier = Modifier.reportsTextFocusWithin(),
+                modifier = Modifier.settingsTextFocusWithin(),
             )
             AppTextField(
                 value = serverToken,
@@ -939,7 +1135,7 @@ private fun ServerGroup(
                 password = true,
                 imeAction = ImeAction.Done,
                 onDone = onSaveServer,
-                modifier = Modifier.reportsTextFocusWithin(),
+                modifier = Modifier.settingsTextFocusWithin(),
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Space.s2),
@@ -949,94 +1145,6 @@ private fun ServerGroup(
                 if (onForgetServer != null) {
                     QuietButton(text = FORGET_SERVER_LABEL, onClick = onForgetServer)
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SourcesGroup(
-    keyHint: String,
-    isFirst: Boolean,
-    anchorModifier: Modifier,
-    feedUrl: String,
-    onFeedUrlChange: (String) -> Unit,
-    feedError: String?,
-    onSaveFeed: () -> Unit,
-    calendarUrl: String,
-    onCalendarUrlChange: (String) -> Unit,
-    calendarError: String?,
-    onSaveCalendar: () -> Unit,
-    calDavUrl: String,
-    onCalDavUrlChange: (String) -> Unit,
-    calDavUsername: String,
-    onCalDavUsernameChange: (String) -> Unit,
-    calDavPassword: String,
-    onCalDavPasswordChange: (String) -> Unit,
-    calDavError: String?,
-    onSaveCalDav: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SettingsGroupHeader(
-            group = SettingsGroupId.Sources,
-            keyHint = keyHint,
-            isFirst = isFirst,
-            anchorModifier = anchorModifier,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(Space.s4)) {
-            AppTextField(
-                value = feedUrl,
-                onValueChange = onFeedUrlChange,
-                label = FEED_LABEL,
-                error = feedError,
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Done,
-                onDone = onSaveFeed,
-                modifier = Modifier.reportsTextFocusWithin(),
-            )
-            AppTextField(
-                value = calendarUrl,
-                onValueChange = onCalendarUrlChange,
-                label = CALENDAR_LABEL,
-                error = calendarError,
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Done,
-                onDone = onSaveCalendar,
-                modifier = Modifier.reportsTextFocusWithin(),
-            )
-            DataCard(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = CALDAV_LABEL,
-                    style = MatutineTheme.type.sub,
-                    color = MatutineTheme.colors.ink,
-                    modifier = Modifier.semantics { heading() },
-                )
-                AppTextField(
-                    value = calDavUrl,
-                    onValueChange = onCalDavUrlChange,
-                    label = CALDAV_URL_LABEL,
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Next,
-                    modifier = Modifier.reportsTextFocusWithin(),
-                )
-                AppTextField(
-                    value = calDavUsername,
-                    onValueChange = onCalDavUsernameChange,
-                    label = CALDAV_USERNAME_LABEL,
-                    keyboardType = KeyboardType.Text,
-                    imeAction = ImeAction.Next,
-                    modifier = Modifier.reportsTextFocusWithin(),
-                )
-                AppTextField(
-                    value = calDavPassword,
-                    onValueChange = onCalDavPasswordChange,
-                    label = CALDAV_PASSWORD_LABEL,
-                    error = calDavError,
-                    password = true,
-                    imeAction = ImeAction.Done,
-                    onDone = onSaveCalDav,
-                    modifier = Modifier.reportsTextFocusWithin(),
-                )
             }
         }
     }
@@ -1069,7 +1177,7 @@ private fun BriefingGroup(
             password = true,
             imeAction = ImeAction.Done,
             onDone = onSaveGeminiKey,
-            modifier = Modifier.reportsTextFocusWithin(),
+            modifier = Modifier.settingsTextFocusWithin(),
         )
     }
 }
@@ -1163,7 +1271,7 @@ private fun NotificationGroup(
                     keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Done,
                     onDone = onSaveNotificationTime,
-                    modifier = Modifier.reportsTextFocusWithin(),
+                    modifier = Modifier.settingsTextFocusWithin(),
                 )
             }
             if (notificationBody != null && onNotificationBodyChange != null && onSaveNotificationBody != null) {
@@ -1174,7 +1282,7 @@ private fun NotificationGroup(
                     keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Done,
                     onDone = onSaveNotificationBody,
-                    modifier = Modifier.reportsTextFocusWithin(),
+                    modifier = Modifier.settingsTextFocusWithin(),
                 )
             }
         }
@@ -1221,11 +1329,11 @@ private fun AppearanceGroup(
 }
 
 /**
- * Reports to the key layer while focus is within an [AppTextField], so typing digits `1`–`6`
- * or `/` inside a field never triggers settings shortcuts.
+ * Reports to the key layer while focus is within an [AppTextField] or [hu.toliver.matutine.ui.components.AddField],
+ * so typing digits `1`–`6` or `/` inside a field never triggers settings shortcuts.
  */
 @Composable
-private fun Modifier.reportsTextFocusWithin(): Modifier {
+internal fun Modifier.settingsTextFocusWithin(): Modifier {
     val tracker = LocalTextFocus.current
     val state = remember { TextFocusWithin() }
     DisposableEffect(tracker) {

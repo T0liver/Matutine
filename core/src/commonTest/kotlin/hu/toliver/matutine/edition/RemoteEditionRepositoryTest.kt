@@ -170,13 +170,18 @@ class RemoteEditionRepositoryTest {
         assertEquals(Result.success(Unit), repo.saveEditionLayout("newsprint"))
         repo.saveTopics(listOf("Markets"))
         val savedFeed = repo.saveFeedUrl("https://example.com/rss.xml")
+        val savedFeeds = repo.saveFeedUrls(listOf("https://example.com/rss.xml", "https://example.com/atom.xml"))
+        val savedCalendars = repo.saveCalendarUrls(listOf("https://example.com/cal.ics"))
         assertEquals("", repo.savedGeminiKey())
         assertEquals(Result.success(Unit), repo.saveGeminiKey("should-not-land"))
         assertEquals(0, local.geminiWrites)
         assertEquals(1, local.notificationTimeWrites)
         assertEquals(1, local.topicWrites)
-        assertEquals(1, local.feedWrites)
+        assertEquals(2, local.feedWrites)
+        assertEquals(1, local.calendarWrites)
         assertEquals(Result.success(Unit), savedFeed)
+        assertEquals(Result.success(Unit), savedFeeds)
+        assertEquals(Result.success(Unit), savedCalendars)
         assertEquals(emptyList(), transport.calls)
         assertTrue(repo.updateMorningEdition(serverEdition).isFailure)
         assertEquals(emptyList(), transport.calls)
@@ -319,6 +324,7 @@ private class LocalFake : EditionRepository {
     var generateCalls = 0
     var extraCalls = 0
     var feedWrites = 0
+    var calendarWrites = 0
     var notificationTimeWrites = 0
     var topicWrites = 0
     var geminiWrites = 0
@@ -334,8 +340,16 @@ private class LocalFake : EditionRepository {
         feedWrites += 1
         return Result.success(Unit)
     }
+    override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> {
+        feedWrites += 1
+        return Result.success(Unit)
+    }
     override fun savedCalendarUrls(): List<String> = emptyList()
     override suspend fun saveCalendarUrl(url: String): Result<Unit> = Result.success(Unit)
+    override suspend fun saveCalendarUrls(urls: List<String>): Result<Unit> {
+        calendarWrites += 1
+        return Result.success(Unit)
+    }
     override fun savedCalDavAccount(): CalDavAccount? = null
     override suspend fun saveCalDavAccount(url: String, username: String, password: String): Result<Unit> =
         Result.success(Unit)

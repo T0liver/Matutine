@@ -497,6 +497,280 @@ class EditionGenerateStateTest {
         assertEquals("Couldn't reach the server. Showing the copy on this device.", empty.notice)
     }
 
+    @Test
+    fun addRemoveAndRestoreFeedsKeepOrderMarkNewUntilGenerateAndReportLoadFailure() {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeEditionRepository(
+            sample,
+            initialFeeds = listOf("https://feeds.bbci.co.uk/news/rss.xml"),
+            initialSaveSucceeds = true,
+            blockSave = gate,
+            generate = { finished },
+        )
+        val viewModel = viewModel(repository)
+
+        assertEquals(listOf("https://feeds.bbci.co.uk/news/rss.xml"), viewModel.feedUrls)
+        assertTrue(viewModel.newFeedUrls.isEmpty())
+
+        viewModel.addFeed("  https://dev-wire.example/atom.xml  ")
+        assertTrue(viewModel.addingFeed)
+
+        gate.complete(Unit)
+        repository.blockSave = null
+
+        assertFalse(viewModel.addingFeed)
+        assertEquals(null, viewModel.feedFieldError)
+        assertEquals(
+            listOf("https://feeds.bbci.co.uk/news/rss.xml", "https://dev-wire.example/atom.xml"),
+            viewModel.feedUrls,
+        )
+        assertEquals(setOf("https://dev-wire.example/atom.xml"), viewModel.newFeedUrls)
+        assertEquals(1, viewModel.sourcesSaveCount)
+
+        // Failing add reports exact sentence and leaves stored feeds untouched.
+        repository.saveSucceeds = false
+        viewModel.addFeed("https://broken.example/rss.xml")
+        assertEquals(FEED_DIDNT_LOAD, viewModel.feedFieldError)
+        assertEquals(
+            listOf("https://feeds.bbci.co.uk/news/rss.xml", "https://dev-wire.example/atom.xml"),
+            viewModel.feedUrls,
+        )
+
+        // Remove takes effect at once and Undo restores at the original index.
+        viewModel.removeFeed(0)
+        assertEquals(listOf("https://dev-wire.example/atom.xml"), viewModel.feedUrls)
+        assertEquals(listOf("https://dev-wire.example/atom.xml"), repository.savedFeedUrls())
+
+        repository.saveSucceeds = true
+        viewModel.restoreFeed(0, "https://feeds.bbci.co.uk/news/rss.xml")
+        assertEquals(
+            listOf("https://feeds.bbci.co.uk/news/rss.xml", "https://dev-wire.example/atom.xml"),
+            viewModel.feedUrls,
+        )
+        assertEquals(
+            listOf("https://feeds.bbci.co.uk/news/rss.xml", "https://dev-wire.example/atom.xml"),
+            repository.savedFeedUrls(),
+        )
+
+        // Generate keeps both feeds (does not overwrite with a single URL) and clears newFeedUrls.
+        viewModel.generate()
+        assertEquals(
+            listOf("https://feeds.bbci.co.uk/news/rss.xml", "https://dev-wire.example/atom.xml"),
+            repository.savedFeedUrls(),
+        )
+        assertTrue(viewModel.newFeedUrls.isEmpty())
+    }
+
+    @Test
+    fun addRemoveAndRestoreCalendarsKeepOrderAndReportOpenFailure() {
+        val repository = FakeEditionRepository(
+            sample,
+            initialCalendars = listOf("https://calendar.example/work.ics"),
+            generate = { finished },
+        )
+        repository.saveCalendarSucceeds = true
+        val viewModel = viewModel(repository)
+
+        assertEquals(listOf("https://calendar.example/work.ics"), viewModel.calendarUrls)
+
+        viewModel.addCalendar("  https://calendar.example/home.ics  ")
+        assertEquals(
+            listOf("https://calendar.example/work.ics", "https://calendar.example/home.ics"),
+            viewModel.calendarUrls,
+        )
+        assertEquals(setOf("https://calendar.example/home.ics"), viewModel.newCalendarUrls)
+        assertEquals(null, viewModel.calendarFieldError)
+
+        repository.saveCalendarSucceeds = false
+        viewModel.addCalendar("https://calendar.example/closed.ics")
+        assertEquals(CALENDAR_LINK_DIDNT_OPEN, viewModel.calendarFieldError)
+        assertEquals(
+            listOf("https://calendar.example/work.ics", "https://calendar.example/home.ics"),
+            viewModel.calendarUrls,
+        )
+
+        viewModel.removeCalendar(0)
+        assertEquals(listOf("https://calendar.example/home.ics"), viewModel.calendarUrls)
+        assertEquals(listOf("https://calendar.example/home.ics"), repository.savedCalendarUrls())
+
+        repository.saveCalendarSucceeds = true
+        viewModel.restoreCalendar(0, "https://calendar.example/work.ics")
+        assertEquals(
+            listOf("https://calendar.example/work.ics", "https://calendar.example/home.ics"),
+            viewModel.calendarUrls,
+        )
+
+        viewModel.generate()
+        assertEquals(
+            listOf("https://calendar.example/work.ics", "https://calendar.example/home.ics"),
+            repository.savedCalendarUrls(),
+        )
+        assertTrue(viewModel.newCalendarUrls.isEmpty())
+    }
+
+    @Test
+    fun cancelCalDavRevertsUnsavedFieldsToSavedAccount() {
+        val repository = FakeEditionRepository(sample)
+        repository.saveCalDavSucceeds = false
+        val viewModel = viewModel(repository)
+
+        assertEquals("", viewModel.savedCalDavUrl)
+        viewModel.updateCalDavUrl("https://bad.example/dav")
+        viewModel.updateCalDavUsername("o")
+        viewModel.updateCalDavPassword("secret")
+        viewModel.saveCalDav()
+        assertEquals(CALDAV_DIDNT_LOAD, viewModel.calDavFieldError)
+        assertEquals("", viewModel.savedCalDavUrl)
+
+        viewModel.cancelCalDav()
+        assertEquals("", viewModel.calDavUrl)
+        assertEquals("", viewModel.calDavUsername)
+        assertEquals("", viewModel.calDavPassword)
+        assertEquals(null, viewModel.calDavFieldError)
+    }
+
+    @Test
+    fun concurrentFeedAndCalendarAdditionsAndInFlightRemovalsNeverDropOrResurrectRows() {
+        val feedGate = CompletableDeferred<Unit>()
+        val calendarGate = CompletableDeferred<Unit>()
+        val repository = FakeEditionRepository(
+            sample,
+            initialFeeds = listOf("https://feeds.bbci.co.uk/news/rss.xml"),
+            initialCalendars = listOf("https://calendar.example/work.ics"),
+            initialSaveSucceeds = true,
+            blockSave = feedGate,
+            blockCalendarSave = calendarGate,
+        )
+        repository.saveCalendarSucceeds = true
+        val viewModel = viewModel(repository)
+
+        // Start adding a new feed and a new calendar simultaneously.
+        viewModel.addFeed("https://dev-wire.example/atom.xml")
+        viewModel.addCalendar("https://calendar.example/home.ics")
+        assertTrue(viewModel.addingFeed)
+        assertTrue(viewModel.addingCalendar)
+
+        // While both validations are suspended, remove the pre-existing feed and calendar rows.
+        viewModel.removeFeed(0)
+        viewModel.removeCalendar(0)
+        assertEquals(emptyList(), viewModel.feedUrls)
+        assertEquals(emptyList(), viewModel.calendarUrls)
+        assertEquals(emptyList(), repository.savedFeedUrls())
+        assertEquals(emptyList(), repository.savedCalendarUrls())
+
+        // Complete calendar validation first, then feed validation; neither resurrects removed rows.
+        calendarGate.complete(Unit)
+        repository.blockCalendarSave = null
+        assertFalse(viewModel.addingCalendar)
+        assertEquals(listOf("https://calendar.example/home.ics"), viewModel.calendarUrls)
+        assertEquals(listOf("https://calendar.example/home.ics"), repository.savedCalendarUrls())
+        assertEquals(setOf("https://calendar.example/home.ics"), viewModel.newCalendarUrls)
+
+        feedGate.complete(Unit)
+        repository.blockSave = null
+        assertFalse(viewModel.addingFeed)
+        assertEquals(listOf("https://dev-wire.example/atom.xml"), viewModel.feedUrls)
+        assertEquals(listOf("https://dev-wire.example/atom.xml"), repository.savedFeedUrls())
+        assertEquals(setOf("https://dev-wire.example/atom.xml"), viewModel.newFeedUrls)
+
+        // Removing an existing row while a failing addFeed / addCalendar is in flight also keeps the removal.
+        val failingFeedGate = CompletableDeferred<Unit>()
+        val failingCalGate = CompletableDeferred<Unit>()
+        repository.blockSave = failingFeedGate
+        repository.blockCalendarSave = failingCalGate
+        repository.saveSucceeds = false
+        repository.saveCalendarSucceeds = false
+
+        viewModel.addFeed("https://broken.example/rss.xml")
+        viewModel.addCalendar("https://calendar.example/closed.ics")
+        viewModel.removeFeed(0)
+        viewModel.removeCalendar(0)
+
+        failingFeedGate.complete(Unit)
+        failingCalGate.complete(Unit)
+
+        assertFalse(viewModel.addingFeed)
+        assertFalse(viewModel.addingCalendar)
+        assertEquals(FEED_DIDNT_LOAD, viewModel.feedFieldError)
+        assertEquals(CALENDAR_LINK_DIDNT_OPEN, viewModel.calendarFieldError)
+        assertEquals(emptyList(), viewModel.feedUrls)
+        assertEquals(emptyList(), viewModel.calendarUrls)
+        assertEquals(emptyList(), repository.savedFeedUrls())
+        assertEquals(emptyList(), repository.savedCalendarUrls())
+    }
+
+    @Test
+    fun concurrentAddFeedAndAddCalendarAgainstLocalRepositoryKeepBothLists() {
+        val feedGate = CompletableDeferred<String>()
+        val calendarGate = CompletableDeferred<String>()
+        var storedSources: SourceList? = SourceList(
+            id = "sources",
+            revision = 1,
+            feeds = listOf("https://feeds.bbci.co.uk/news/rss.xml"),
+            calendars = listOf("https://calendar.example/work.ics"),
+        )
+        val store = object : EditionStore {
+            override fun readSourceList(): SourceList? = storedSources
+            override fun writeSourceList(sourceList: SourceList) { storedSources = sourceList }
+            override fun readSettings(): ReaderSettings? = null
+            override fun writeSettings(settings: ReaderSettings) {}
+            override fun loadMorningEdition(dayKey: String): Edition? = sample
+            override fun saveMorningEdition(edition: Edition) {}
+            override fun loadExtras(dayKey: String): List<Edition> = emptyList()
+            override fun saveExtra(edition: Edition) {}
+            override fun readCalendarSnapshot(): CalendarSnapshot? = null
+            override fun writeCalendarSnapshot(snapshot: CalendarSnapshot) {}
+            override fun readCalDavAccount(): CalDavAccount? = null
+            override fun writeCalDavAccount(account: CalDavAccount) {}
+            override fun readProcessConfig(): ServerProcessConfig? = null
+            override fun writeProcessConfig(config: ServerProcessConfig) {}
+        }
+        val repository = LocalEditionRepository(
+            store = store,
+            today = { day },
+            readFeed = { url ->
+                when (url) {
+                    "https://dev-wire.example/atom.xml" -> feedGate.await()
+                    "https://calendar.example/home.ics" -> calendarGate.await()
+                    else -> error("unexpected fetch: $url")
+                }
+            },
+        )
+        val viewModel = viewModel(repository)
+
+        viewModel.addFeed("https://dev-wire.example/atom.xml")
+        viewModel.addCalendar("https://calendar.example/home.ics")
+        assertTrue(viewModel.addingFeed)
+        assertTrue(viewModel.addingCalendar)
+
+        calendarGate.complete("BEGIN:VCALENDAR\nEND:VCALENDAR")
+        assertFalse(viewModel.addingCalendar)
+        assertTrue(viewModel.addingFeed)
+
+        feedGate.complete(
+            """
+            <?xml version="1.0"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <title>Dev Wire</title>
+              <entry><title>Lead</title><link rel="alternate" href="https://dev-wire.example/1"/></entry>
+            </feed>
+            """.trimIndent(),
+        )
+        assertFalse(viewModel.addingFeed)
+
+        assertEquals(
+            listOf("https://feeds.bbci.co.uk/news/rss.xml", "https://dev-wire.example/atom.xml"),
+            viewModel.feedUrls,
+        )
+        assertEquals(
+            listOf("https://calendar.example/work.ics", "https://calendar.example/home.ics"),
+            viewModel.calendarUrls,
+        )
+        assertEquals(viewModel.feedUrls, repository.savedFeedUrls())
+        assertEquals(viewModel.calendarUrls, repository.savedCalendarUrls())
+        assertEquals(3, storedSources?.revision)
+    }
+
     private fun viewModel(repository: EditionRepository) =
         EditionViewModel(repository, CoroutineScope(Dispatchers.Unconfined))
 }
@@ -515,6 +789,7 @@ private class FakeEditionRepository(
     private val loadError: String? = null,
     private val loadNotice: String? = null,
     var blockSave: CompletableDeferred<Unit>? = null,
+    var blockCalendarSave: CompletableDeferred<Unit>? = null,
     private val generate: suspend () -> Edition = { edition },
 ) : EditionRepository {
     private val feeds = initialFeeds.toMutableList()
@@ -605,13 +880,44 @@ private class FakeEditionRepository(
         return Result.success(Unit)
     }
 
+    override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> {
+        saveCalls += 1
+        val trimmed = urls.map { it.trim() }.filter { it.isNotEmpty() }
+        val known = feeds.toSet()
+        if (trimmed.any { it !in known }) {
+            blockSave?.await()
+            if (!saveSucceeds) {
+                return Result.failure(IllegalStateException(FEED_DIDNT_LOAD))
+            }
+        }
+        feeds.clear()
+        feeds += trimmed
+        return Result.success(Unit)
+    }
+
     override fun savedCalendarUrls(): List<String> = calendars.toList()
 
     override suspend fun saveCalendarUrl(url: String): Result<Unit> {
         saveCalendarCalls += 1
+        blockCalendarSave?.await()
         if (!saveCalendarSucceeds) return Result.failure(IllegalStateException(CALENDAR_LINK_DIDNT_OPEN))
         calendars.clear()
         calendars += url.trim()
+        return Result.success(Unit)
+    }
+
+    override suspend fun saveCalendarUrls(urls: List<String>): Result<Unit> {
+        saveCalendarCalls += 1
+        val trimmed = urls.map { it.trim() }.filter { it.isNotEmpty() }
+        val known = calendars.toSet()
+        if (trimmed.any { it !in known }) {
+            blockCalendarSave?.await()
+            if (!saveCalendarSucceeds) {
+                return Result.failure(IllegalStateException(CALENDAR_LINK_DIDNT_OPEN))
+            }
+        }
+        calendars.clear()
+        calendars += trimmed
         return Result.success(Unit)
     }
 

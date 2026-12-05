@@ -41,16 +41,37 @@ class EditionViewModel(
     var feedUrl by mutableStateOf("")
         private set
 
+    var feedUrls by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    var addingFeed by mutableStateOf(false)
+        private set
+
+    var newFeedUrls by mutableStateOf<Set<String>>(emptySet())
+        private set
+
     var feedFieldError by mutableStateOf<String?>(null)
         private set
 
     var calendarUrl by mutableStateOf("")
         private set
 
+    var calendarUrls by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    var addingCalendar by mutableStateOf(false)
+        private set
+
+    var newCalendarUrls by mutableStateOf<Set<String>>(emptySet())
+        private set
+
     var calendarFieldError by mutableStateOf<String?>(null)
         private set
 
     var calDavUrl by mutableStateOf("")
+        private set
+
+    var savedCalDavUrl by mutableStateOf("")
         private set
 
     var calDavUsername by mutableStateOf("")
@@ -60,6 +81,9 @@ class EditionViewModel(
         private set
 
     var calDavFieldError by mutableStateOf<String?>(null)
+        private set
+
+    var sourcesSaveCount by mutableStateOf(0)
         private set
 
     var topics by mutableStateOf<List<String>>(emptyList())
@@ -97,6 +121,8 @@ class EditionViewModel(
     private var typewriterMustPersist = false
     private var typewriterOpeningText: String? = null
     private var typewriterOpeningStories: List<EditionStory>? = null
+    private var feedMutationVersion = 0
+    private var calendarMutationVersion = 0
 
     private var feedBaseline: String = ""
     private var calendarBaseline: String = ""
@@ -107,13 +133,16 @@ class EditionViewModel(
     private var geminiKeyBaseline: String = ""
 
     init {
-        feedBaseline = runCatching { repository.savedFeedUrls().singleOrNull().orEmpty() }.getOrDefault("")
+        feedUrls = runCatching { repository.savedFeedUrls() }.getOrDefault(emptyList())
+        feedBaseline = feedUrls.singleOrNull().orEmpty()
         feedUrl = feedBaseline
-        calendarBaseline = runCatching { repository.savedCalendarUrls().firstOrNull().orEmpty() }.getOrDefault("")
+        calendarUrls = runCatching { repository.savedCalendarUrls() }.getOrDefault(emptyList())
+        calendarBaseline = calendarUrls.firstOrNull().orEmpty()
         calendarUrl = calendarBaseline
         val calDav = runCatching { repository.savedCalDavAccount() }.getOrNull()
         calDavUrlBaseline = calDav?.url.orEmpty()
         calDavUsernameBaseline = calDav?.username.orEmpty()
+        savedCalDavUrl = calDavUrlBaseline
         calDavUrl = calDavUrlBaseline
         calDavUsername = calDavUsernameBaseline
         topics = runCatching { repository.savedTopics() }.getOrDefault(emptyList())
@@ -209,12 +238,118 @@ class EditionViewModel(
         scope.launch {
             repository.saveFeedUrl(typed)
                 .onSuccess {
+                    feedMutationVersion += 1
+                    feedUrls = runCatching { repository.savedFeedUrls() }.getOrDefault(listOf(typed.trim()))
                     feedBaseline = typed.trim()
                     if (feedUrl == typed) feedUrl = feedBaseline
                     feedFieldError = null
+                    sourcesSaveCount += 1
                 }
                 .onFailure {
                     if (feedUrl == typed) feedFieldError = FEED_DIDNT_LOAD
+                }
+        }
+    }
+
+    fun addFeed(url: String) {
+        if (addingFeed) return
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            feedFieldError = FEED_DIDNT_LOAD
+            return
+        }
+        val snapshot = feedUrls
+        val wasNew = trimmed !in snapshot
+        val candidate = if (wasNew) snapshot + trimmed else snapshot
+        val versionAtStart = feedMutationVersion
+        addingFeed = true
+        feedFieldError = null
+        scope.launch {
+            var expectedVersion = versionAtStart
+            var base = snapshot
+            var target = candidate
+            var saved = repository.saveFeedUrls(target)
+            while (saved.isSuccess && (feedMutationVersion != expectedVersion || feedUrls != base)) {
+                base = feedUrls
+                expectedVersion = feedMutationVersion
+                target = if (trimmed in base) base else base + trimmed
+                saved = repository.saveFeedUrls(target)
+            }
+            addingFeed = false
+            saved
+                .onSuccess {
+                    feedMutationVersion += 1
+                    feedUrls = runCatching { repository.savedFeedUrls() }.getOrDefault(target)
+                    if (wasNew) newFeedUrls = newFeedUrls + trimmed
+                    syncSingleFeedField()
+                    feedFieldError = null
+                    sourcesSaveCount += 1
+                }
+                .onFailure {
+                    feedFieldError = FEED_DIDNT_LOAD
+                }
+        }
+    }
+
+    fun removeFeed(index: Int) {
+        if (index !in feedUrls.indices) return
+        val previous = feedUrls
+        val removed = previous[index]
+        val previousNew = newFeedUrls
+        val next = previous.toMutableList().apply { removeAt(index) }
+        val version = ++feedMutationVersion
+        feedUrls = next
+        newFeedUrls = newFeedUrls - removed
+        syncSingleFeedField()
+        scope.launch {
+            repository.saveFeedUrls(next)
+                .onSuccess {
+                    if (feedMutationVersion != version) {
+                        repository.saveFeedUrls(feedUrls)
+                    } else if (feedUrls == next) {
+                        feedUrls = runCatching { repository.savedFeedUrls() }.getOrDefault(next)
+                        syncSingleFeedField()
+                    }
+                }
+                .onFailure {
+                    if (feedMutationVersion == version && feedUrls == next) {
+                        feedMutationVersion += 1
+                        feedUrls = previous
+                        newFeedUrls = previousNew
+                        syncSingleFeedField()
+                    }
+                }
+        }
+    }
+
+    fun restoreFeed(index: Int, url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed in feedUrls) return
+        val previous = feedUrls
+        val insertAt = index.coerceIn(0, previous.size)
+        val next = previous.toMutableList().apply { add(insertAt, trimmed) }
+        val version = ++feedMutationVersion
+        feedUrls = next
+        syncSingleFeedField()
+        scope.launch {
+            repository.saveFeedUrls(next)
+                .onSuccess {
+                    if (feedMutationVersion != version) {
+                        repository.saveFeedUrls(feedUrls)
+                    } else if (feedUrls == next) {
+                        feedUrls = runCatching { repository.savedFeedUrls() }.getOrDefault(next)
+                        syncSingleFeedField()
+                    }
+                    feedFieldError = null
+                    sourcesSaveCount += 1
+                }
+                .onFailure {
+                    if (feedMutationVersion == version && feedUrls == next) {
+                        feedMutationVersion += 1
+                        feedUrls = previous
+                        syncSingleFeedField()
+                    }
+                    feedFieldError = FEED_DIDNT_LOAD
                 }
         }
     }
@@ -224,12 +359,118 @@ class EditionViewModel(
         scope.launch {
             repository.saveCalendarUrl(typed)
                 .onSuccess {
+                    calendarMutationVersion += 1
+                    calendarUrls = runCatching { repository.savedCalendarUrls() }.getOrDefault(listOf(typed.trim()))
                     calendarBaseline = typed.trim()
                     if (calendarUrl == typed) calendarUrl = calendarBaseline
                     calendarFieldError = null
+                    sourcesSaveCount += 1
                 }
                 .onFailure {
                     if (calendarUrl == typed) calendarFieldError = CALENDAR_LINK_DIDNT_OPEN
+                }
+        }
+    }
+
+    fun addCalendar(url: String) {
+        if (addingCalendar) return
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) {
+            calendarFieldError = CALENDAR_LINK_DIDNT_OPEN
+            return
+        }
+        val snapshot = calendarUrls
+        val wasNew = trimmed !in snapshot
+        val candidate = if (wasNew) snapshot + trimmed else snapshot
+        val versionAtStart = calendarMutationVersion
+        addingCalendar = true
+        calendarFieldError = null
+        scope.launch {
+            var expectedVersion = versionAtStart
+            var base = snapshot
+            var target = candidate
+            var saved = repository.saveCalendarUrls(target)
+            while (saved.isSuccess && (calendarMutationVersion != expectedVersion || calendarUrls != base)) {
+                base = calendarUrls
+                expectedVersion = calendarMutationVersion
+                target = if (trimmed in base) base else base + trimmed
+                saved = repository.saveCalendarUrls(target)
+            }
+            addingCalendar = false
+            saved
+                .onSuccess {
+                    calendarMutationVersion += 1
+                    calendarUrls = runCatching { repository.savedCalendarUrls() }.getOrDefault(target)
+                    if (wasNew) newCalendarUrls = newCalendarUrls + trimmed
+                    syncSingleCalendarField()
+                    calendarFieldError = null
+                    sourcesSaveCount += 1
+                }
+                .onFailure {
+                    calendarFieldError = CALENDAR_LINK_DIDNT_OPEN
+                }
+        }
+    }
+
+    fun removeCalendar(index: Int) {
+        if (index !in calendarUrls.indices) return
+        val previous = calendarUrls
+        val removed = previous[index]
+        val previousNew = newCalendarUrls
+        val next = previous.toMutableList().apply { removeAt(index) }
+        val version = ++calendarMutationVersion
+        calendarUrls = next
+        newCalendarUrls = newCalendarUrls - removed
+        syncSingleCalendarField()
+        scope.launch {
+            repository.saveCalendarUrls(next)
+                .onSuccess {
+                    if (calendarMutationVersion != version) {
+                        repository.saveCalendarUrls(calendarUrls)
+                    } else if (calendarUrls == next) {
+                        calendarUrls = runCatching { repository.savedCalendarUrls() }.getOrDefault(next)
+                        syncSingleCalendarField()
+                    }
+                }
+                .onFailure {
+                    if (calendarMutationVersion == version && calendarUrls == next) {
+                        calendarMutationVersion += 1
+                        calendarUrls = previous
+                        newCalendarUrls = previousNew
+                        syncSingleCalendarField()
+                    }
+                }
+        }
+    }
+
+    fun restoreCalendar(index: Int, url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed in calendarUrls) return
+        val previous = calendarUrls
+        val insertAt = index.coerceIn(0, previous.size)
+        val next = previous.toMutableList().apply { add(insertAt, trimmed) }
+        val version = ++calendarMutationVersion
+        calendarUrls = next
+        syncSingleCalendarField()
+        scope.launch {
+            repository.saveCalendarUrls(next)
+                .onSuccess {
+                    if (calendarMutationVersion != version) {
+                        repository.saveCalendarUrls(calendarUrls)
+                    } else if (calendarUrls == next) {
+                        calendarUrls = runCatching { repository.savedCalendarUrls() }.getOrDefault(next)
+                        syncSingleCalendarField()
+                    }
+                    calendarFieldError = null
+                    sourcesSaveCount += 1
+                }
+                .onFailure {
+                    if (calendarMutationVersion == version && calendarUrls == next) {
+                        calendarMutationVersion += 1
+                        calendarUrls = previous
+                        syncSingleCalendarField()
+                    }
+                    calendarFieldError = CALENDAR_LINK_DIDNT_OPEN
                 }
         }
     }
@@ -241,6 +482,13 @@ class EditionViewModel(
         scope.launch {
             persistCalDav(typedUrl, typedUsername, typedPassword)
         }
+    }
+
+    fun cancelCalDav() {
+        calDavUrl = calDavUrlBaseline
+        calDavUsername = calDavUsernameBaseline
+        calDavPassword = ""
+        calDavFieldError = null
     }
 
     fun saveTopics(values: List<String>): Boolean =
@@ -283,6 +531,8 @@ class EditionViewModel(
                     state = restore(FEED_DIDNT_LOAD)
                     return@launch
                 }
+                feedMutationVersion += 1
+                feedUrls = runCatching { repository.savedFeedUrls() }.getOrDefault(listOf(typed.trim()))
                 feedBaseline = typed.trim()
                 if (feedUrl == typed) feedUrl = feedBaseline
                 feedFieldError = null
@@ -294,6 +544,8 @@ class EditionViewModel(
                     if (calendarUrl == typedCalendar) calendarFieldError = CALENDAR_LINK_DIDNT_OPEN
                     calendarNotice = CALENDAR_LINK_DIDNT_OPEN
                 } else {
+                    calendarMutationVersion += 1
+                    calendarUrls = runCatching { repository.savedCalendarUrls() }.getOrDefault(listOf(typedCalendar.trim()))
                     calendarBaseline = typedCalendar.trim()
                     if (calendarUrl == typedCalendar) calendarUrl = calendarBaseline
                     calendarFieldError = null
@@ -314,6 +566,8 @@ class EditionViewModel(
                 .onSuccess { edition ->
                     feedFieldError = null
                     resetTypewriterSession()
+                    newFeedUrls = emptySet()
+                    newCalendarUrls = emptySet()
                     state = EditionUiState.Ready(
                         edition,
                         notice = notice,
@@ -360,6 +614,8 @@ class EditionViewModel(
                 .onSuccess {
                     val morning = repository.loadCurrentMorningEdition().getOrThrow()
                     resetTypewriterSession()
+                    newFeedUrls = emptySet()
+                    newCalendarUrls = emptySet()
                     state = EditionUiState.Ready(morning, sameDayExtras = loadExtras())
                 }
                 .onFailure {
@@ -617,6 +873,18 @@ class EditionViewModel(
         return false
     }
 
+    private fun syncSingleFeedField() {
+        val wasClean = feedUrl == feedBaseline
+        feedBaseline = feedUrls.singleOrNull().orEmpty()
+        if (wasClean) feedUrl = feedBaseline
+    }
+
+    private fun syncSingleCalendarField() {
+        val wasClean = calendarUrl == calendarBaseline
+        calendarBaseline = calendarUrls.firstOrNull().orEmpty()
+        if (wasClean) calendarUrl = calendarBaseline
+    }
+
     private fun calDavFieldsDirty(url: String, username: String, password: String): Boolean =
         password.isNotEmpty() || url.trim() != calDavUrlBaseline || username.trim() != calDavUsernameBaseline
 
@@ -626,10 +894,12 @@ class EditionViewModel(
         if (saved.isSuccess) {
             calDavUrlBaseline = typedUrl.trim()
             calDavUsernameBaseline = typedUsername.trim()
+            savedCalDavUrl = calDavUrlBaseline
             if (calDavUrl == typedUrl) calDavUrl = calDavUrlBaseline
             if (calDavUsername == typedUsername) calDavUsername = calDavUsernameBaseline
             if (calDavPassword == typedPassword) calDavPassword = ""
             calDavFieldError = null
+            sourcesSaveCount += 1
             return true
         }
         if (calDavUrl == typedUrl && calDavUsername == typedUsername && calDavPassword == typedPassword) {

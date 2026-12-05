@@ -60,9 +60,13 @@ class RemoteEditionRepository(
 
     override suspend fun saveFeedUrl(url: String): Result<Unit> = local.saveFeedUrl(url)
 
+    override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> = local.saveFeedUrls(urls)
+
     override fun savedCalendarUrls(): List<String> = local.savedCalendarUrls()
 
     override suspend fun saveCalendarUrl(url: String): Result<Unit> = local.saveCalendarUrl(url)
+
+    override suspend fun saveCalendarUrls(urls: List<String>): Result<Unit> = local.saveCalendarUrls(urls)
 
     override fun savedCalDavAccount(): CalDavAccount? = local.savedCalDavAccount()
 

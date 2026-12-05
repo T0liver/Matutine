@@ -144,7 +144,7 @@ internal class EditionCommandSpec(
     val onAdmin: (() -> Unit)?,
     val onTypewriter: (() -> Unit)?,
     val onInterests: (() -> Unit)?,
-    /** Opens Settings; Story 6.2 makes it open at the Sources group. */
+    /** Opens Settings at the Sources group. */
     val onSources: (() -> Unit)?,
     /** The theme in use, and what picking another does. Offered when both are given. */
     val theme: ThemeMode?,

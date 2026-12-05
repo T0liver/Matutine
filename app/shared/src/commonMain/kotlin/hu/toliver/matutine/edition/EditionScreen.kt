@@ -138,6 +138,7 @@ fun EditionScreen(
     menuShowsInterests: Boolean = false,
     themeMode: ThemeMode? = null,
     onSelectTheme: ((ThemeMode) -> Unit)? = null,
+    onOpenSources: () -> Unit = onOpenSettings,
     modifier: Modifier = Modifier,
 ) {
     val typography = LocalMatutineEditionTypography.current
@@ -148,6 +149,7 @@ fun EditionScreen(
     val ready = state as? EditionUiState.Ready
     val actions = EditionBarActions(
         onSettings = if (readOnly) null else onOpenSettings,
+        onSources = if (readOnly) null else onOpenSources,
         onAdmin = onOpenAdmin?.takeIf { readOnly },
         onNewEditionNow = if (!readOnly && ready != null) onNewEditionNow else null,
         generating = ready?.generating == true,
@@ -212,7 +214,7 @@ fun EditionScreen(
                 onAdmin = actions.onAdmin,
                 onTypewriter = actions.onTypewriter,
                 onInterests = actions.onInterests,
-                onSources = actions.onSettings,
+                onSources = actions.onSources,
                 theme = themeMode,
                 onSelectTheme = onSelectTheme,
                 stories = stories,
@@ -250,7 +252,7 @@ fun EditionScreen(
             is EditionUiState.MissingMorning -> MissingMorning(
                 generating = state.generating,
                 notice = state.notice,
-                onSettings = actions.onSettings,
+                onSettings = actions.onSources,
                 onAdmin = actions.onAdmin,
             )
             is EditionUiState.OtherError -> OtherError(state.message)
@@ -290,12 +292,13 @@ data class LightEditHooks(
 )
 
 /**
- * What the bar can do for the open state. A `null` action is not offered. Which of them are drawn
- * in the bar and which sit behind More is decided by the width class (spec section 4.1, "Bar per
- * width class").
+ * What the bar and notices can do for the open state. A `null` action is not offered. Which of
+ * them are drawn in the bar and which sit behind More is decided by the width class (spec section
+ * 4.1, "Bar per width class").
  */
-private data class EditionBarActions(
+internal data class EditionBarActions(
     val onSettings: (() -> Unit)?,
+    val onSources: (() -> Unit)?,
     val onAdmin: (() -> Unit)?,
     val onNewEditionNow: (() -> Unit)?,
     val generating: Boolean,
@@ -564,7 +567,7 @@ private fun ShellScope.EditionContent(
                     LightEditStatusRow(lightEdit, savedKey = edition)
                 }
                 if (!notice.isNullOrBlank()) {
-                    EditionNotice(notice, actions.onSettings, actions.onAdmin)
+                    EditionNotice(notice, actions.onSources, actions.onAdmin)
                 }
                 edition.sourceNotes.forEach { note -> SourceNote(note) }
                 if (sameDayExtras.isNotEmpty() || edition.role == EditionRole.extra) {

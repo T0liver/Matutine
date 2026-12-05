@@ -473,6 +473,43 @@ class EditionViewModelTest {
         assertEquals(expectedRanks, repository.storedMorning.stories.map { it.rank })
     }
 
+    @Test
+    fun generateAndNewEditionNowResetTypewriterBaselineAndClearNewSourceMarkers() {
+        val regenerated = edition.copy(revision = 3, briefing = "Regenerated morning.")
+        val repository = object : RecordingEditionRepository(edition) {
+            override suspend fun generateToday(): Result<Edition> {
+                storedMorning = regenerated
+                return Result.success(regenerated)
+            }
+        }
+        val viewModel = EditionViewModel(repository, CoroutineScope(Dispatchers.Unconfined))
+
+        viewModel.openTypewriter()
+        viewModel.addFeed("https://dev-wire.example/atom.xml")
+        viewModel.addCalendar("https://calendar.example/work.ics")
+        assertEquals(setOf("https://dev-wire.example/atom.xml"), viewModel.newFeedUrls)
+        assertEquals(setOf("https://calendar.example/work.ics"), viewModel.newCalendarUrls)
+
+        viewModel.generate()
+
+        assertTrue(viewModel.newFeedUrls.isEmpty())
+        assertTrue(viewModel.newCalendarUrls.isEmpty())
+        assertFalse(viewModel.canDiscardTypewriter(EditionTranscript.render(regenerated)))
+
+        val refreshedMorning = regenerated.copy(revision = 4, briefing = "Morning after extra.")
+        viewModel.openTypewriter()
+        viewModel.addFeed("https://metro-wire.example/rss.xml")
+        viewModel.addCalendar("https://calendar.example/home.ics")
+        repository.storedMorning = refreshedMorning
+        repository.storedExtras += extra
+
+        viewModel.newEditionNow()
+
+        assertTrue(viewModel.newFeedUrls.isEmpty())
+        assertTrue(viewModel.newCalendarUrls.isEmpty())
+        assertFalse(viewModel.canDiscardTypewriter(EditionTranscript.render(refreshedMorning)))
+    }
+
     private fun rewritten(briefing: String): String =
         EditionTranscript.render(edition).replace(edition.briefing, briefing)
 
@@ -496,6 +533,8 @@ class EditionViewModelTest {
     ) : EditionRepository {
         var storedMorning: Edition = morning
         var storedExtras: MutableList<Edition> = extras.toMutableList()
+        private val storedFeeds = mutableListOf<String>()
+        private val storedCalendars = mutableListOf<String>()
         var morningUpdateCalls: Int = 0
         var extraUpdateCalls: Int = 0
         var failSaves: Boolean = false
@@ -510,13 +549,33 @@ class EditionViewModelTest {
 
         override suspend fun retrySample(): Result<Edition> = Result.success(storedMorning)
 
-        override fun savedFeedUrls(): List<String> = emptyList()
+        override fun savedFeedUrls(): List<String> = storedFeeds.toList()
 
-        override suspend fun saveFeedUrl(url: String): Result<Unit> = Result.success(Unit)
+        override suspend fun saveFeedUrl(url: String): Result<Unit> {
+            storedFeeds.clear()
+            storedFeeds += url.trim()
+            return Result.success(Unit)
+        }
 
-        override fun savedCalendarUrls(): List<String> = emptyList()
+        override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> {
+            storedFeeds.clear()
+            storedFeeds += urls.map { it.trim() }.filter { it.isNotEmpty() }
+            return Result.success(Unit)
+        }
 
-        override suspend fun saveCalendarUrl(url: String): Result<Unit> = Result.success(Unit)
+        override fun savedCalendarUrls(): List<String> = storedCalendars.toList()
+
+        override suspend fun saveCalendarUrl(url: String): Result<Unit> {
+            storedCalendars.clear()
+            storedCalendars += url.trim()
+            return Result.success(Unit)
+        }
+
+        override suspend fun saveCalendarUrls(urls: List<String>): Result<Unit> {
+            storedCalendars.clear()
+            storedCalendars += urls.map { it.trim() }.filter { it.isNotEmpty() }
+            return Result.success(Unit)
+        }
 
         override fun savedCalDavAccount(): CalDavAccount? = null
 

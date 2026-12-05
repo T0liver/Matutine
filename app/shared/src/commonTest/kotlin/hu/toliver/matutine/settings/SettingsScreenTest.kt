@@ -237,8 +237,95 @@ class SettingsScreenTest {
     fun resolveSectionMatchesKeyOrTitleCaseInsensitively() {
         val visible = listOf(SettingsGroupId.Server, SettingsGroupId.Sources, SettingsGroupId.Appearance)
         assertEquals(SettingsGroupId.Sources, resolveSettingsSection("sources", visible))
+        assertEquals(SettingsGroupId.Sources, resolveSettingsSection("Sources", visible))
         assertEquals(SettingsGroupId.Appearance, resolveSettingsSection("Appearance", visible))
         assertNull(resolveSettingsSection("notification", visible))
         assertNull(resolveSettingsSection("  ", visible))
+    }
+
+    @Test
+    fun dynamicCommandsOfferGoToSourceUpToThreeAndAddFeedWithTypographicQuotes() {
+        val groups = listOf(
+            SettingsGroupId.Server,
+            SettingsGroupId.Sources,
+            SettingsGroupId.Briefing,
+            SettingsGroupId.Interests,
+            SettingsGroupId.Appearance,
+        )
+        val targets = buildSettingsSourceTargets(
+            feedUrls = listOf(
+                "https://feeds.bbci.co.uk/news/rss.xml",
+                "https://dev-wire.example/atom.xml",
+                "https://metro-wire.example/rss",
+                "https://city-wire.example/rss",
+            ),
+            calendarUrls = listOf("https://calendar.example/work.ics"),
+            savedCalDavUrl = "https://dav.example/calendars/home",
+        )
+        val visited = mutableListOf<String>()
+        val addedFeeds = mutableListOf<String>()
+        val source = settingsCommandSource(
+            groups = groups,
+            onJumpToGroup = {},
+            onGenerate = {},
+            onBack = {},
+            currentThemeId = EDITION_THEME_SYSTEM,
+            onSelectTheme = {},
+            sources = targets,
+            onGoToSource = { visited += it.key },
+            onAddFeed = { addedFeeds += it },
+        )
+
+        // Matching by host or "go to <host>" yields "Go to: {source}".
+        val bbcRows = commandRowsFor(source, "bbc")
+        assertEquals(listOf("Go to: feeds.bbci.co.uk"), bbcRows.map { it.label })
+        bbcRows.single().run()
+        assertEquals(listOf("feed-0"), visited)
+
+        val goToCal = commandRowsFor(source, "go to dav")
+        assertEquals(listOf("Sources", "Go to: dav.example"), goToCal.map { it.label })
+        goToCal.last().run()
+        assertEquals(listOf("feed-0", "caldav"), visited)
+
+        // At most three "Go to: {source}" rows are returned.
+        val wireRows = commandRowsFor(source, "example").filter { it.label.startsWith("Go to: ") }
+        assertEquals(
+            listOf(
+                "Go to: dev-wire.example",
+                "Go to: metro-wire.example",
+                "Go to: city-wire.example",
+            ),
+            wireRows.map { it.label },
+        )
+
+        // A query with a dot and no space offers "Add a feed: “…”" with curly quotes.
+        val addRows = commandRowsFor(source, "  news.ycombinator.com/rss  ")
+        assertEquals(listOf("Add a feed: “news.ycombinator.com/rss”"), addRows.map { it.label })
+        addRows.single().run()
+        assertEquals(listOf("news.ycombinator.com/rss"), addedFeeds)
+
+        // Queries with spaces or no dot never offer "Add a feed: “…”".
+        assertTrue(commandRowsFor(source, "news.ycombinator.com rss").none { it.label.startsWith("Add a feed:") })
+        assertTrue(commandRowsFor(source, "bbc").none { it.label.startsWith("Add a feed:") })
+        assertTrue(commandRowsFor(source, ".").none { it.label.startsWith("Add a feed:") })
+    }
+
+    @Test
+    fun undoShortcutIsBoundOnlyWhileUndoNoticeIsActive() {
+        val groups = listOf(SettingsGroupId.Server, SettingsGroupId.Sources)
+        val withoutUndo = settingsKeyBindings(groups, {}, {}, {}, onUndo = null)
+        assertNull(resolveKeyBinding(withoutUndo, press(Key.Z, 'z', ctrl = true), textFieldFocused = false))
+
+        var undone = 0
+        val withUndo = settingsKeyBindings(groups, {}, {}, {}, onUndo = { undone++ })
+        resolveKeyBinding(withUndo, press(Key.Z, 'z', ctrl = true), textFieldFocused = true)?.run?.invoke()
+        assertEquals(1, undone)
+    }
+
+    @Test
+    fun sourcesCopyHelpersMatchSpecFourTwoOne() {
+        assertEquals("Removed dev-wire.example.", removedSourceMessage("dev-wire.example"))
+        assertEquals("New. It joins the next edition.", sourceRowMeta("https://example.com/rss", isNew = true))
+        assertEquals("https://example.com/rss", sourceRowMeta("https://example.com/rss", isNew = false))
     }
 }

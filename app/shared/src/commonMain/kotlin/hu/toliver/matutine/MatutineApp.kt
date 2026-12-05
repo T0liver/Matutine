@@ -36,6 +36,7 @@ import hu.toliver.matutine.edition.showsCalendarPermissionOff
 import hu.toliver.matutine.edition.showsNoTopicLine
 import hu.toliver.matutine.edition.writesDeviceCalendarSnapshot
 import hu.toliver.matutine.settings.InterestsScreen
+import hu.toliver.matutine.settings.SettingsGroupId
 import hu.toliver.matutine.settings.SettingsScreen
 import hu.toliver.matutine.settings.clearDeviceServerLink
 import hu.toliver.matutine.settings.phoneSettingsVisibility
@@ -66,6 +67,30 @@ internal fun MatutineScreen.backTarget(): MatutineScreen? = when (this) {
     MatutineScreen.Edition, MatutineScreen.Typewriter -> null
     MatutineScreen.Settings -> MatutineScreen.Edition
     is MatutineScreen.Interests -> if (returnToSettings) MatutineScreen.Settings else MatutineScreen.Edition
+}
+
+/**
+ * Holds the optional section Settings jumps to on open (spec §1.4 & §4.2). Opening via the front
+ * page's Sources command or notice action sets `"sources"`; opening Settings normally or handling
+ * the jump clears it.
+ */
+internal class SettingsNavigationState {
+    var initialSection: String? by mutableStateOf(null)
+        private set
+
+    fun openSettings(): MatutineScreen {
+        initialSection = null
+        return MatutineScreen.Settings
+    }
+
+    fun openSources(): MatutineScreen {
+        initialSection = SettingsGroupId.Sources.key
+        return MatutineScreen.Settings
+    }
+
+    fun clearInitialSection() {
+        initialSection = null
+    }
 }
 
 class WindowFlush {
@@ -116,6 +141,8 @@ fun MatutineApp(
         serverToken = serverLink?.token.orEmpty()
     }
     var screen by remember { mutableStateOf<MatutineScreen>(MatutineScreen.Edition) }
+    val settingsNav = remember { SettingsNavigationState() }
+    val settingsSection = settingsNav.initialSection
     var typewriterDraft by remember { mutableStateOf("") }
     var typewriterSessionSaved by remember { mutableStateOf(false) }
     LaunchedEffect(trayOpenRequest) {
@@ -152,7 +179,10 @@ fun MatutineApp(
     val paperSettings = showsAndroidPaperCustomization()
     val themePicker = showsThemePicker()
     val settingsVisibility = phoneSettingsVisibility(serverLink != null)
-    val goBack: () -> Unit = { screen.backTarget()?.let { screen = it } }
+    val goBack: () -> Unit = {
+        if (screen == MatutineScreen.Settings) settingsNav.clearInitialSection()
+        screen.backTarget()?.let { screen = it }
+    }
     PlatformBackHandler(enabled = screen.backTarget() != null, onBack = goBack)
     MatutineTheme(ThemeMode.fromId(viewModel.editionTheme)) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -179,6 +209,7 @@ fun MatutineApp(
                     onSaveGeminiKey = viewModel::saveGeminiKey,
                     onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = true) },
                     onGenerate = {
+                        settingsNav.clearInitialSection()
                         viewModel.generate()
                         screen = MatutineScreen.Edition
                     },
@@ -195,6 +226,26 @@ fun MatutineApp(
                     editionLayoutId = if (paperSettings) viewModel.editionLayout else null,
                     onEditionLayoutSelect = if (paperSettings) viewModel::saveEditionLayout else null,
                     showThemePicker = themePicker,
+                    initialSection = settingsSection,
+                    onInitialSectionHandled = settingsNav::clearInitialSection,
+                    feedUrls = viewModel.feedUrls,
+                    addingFeed = viewModel.addingFeed,
+                    newFeedUrls = viewModel.newFeedUrls,
+                    onAddFeed = viewModel::addFeed,
+                    onRemoveFeed = viewModel::removeFeed,
+                    onRestoreFeed = viewModel::restoreFeed,
+                    calendarUrls = viewModel.calendarUrls,
+                    addingCalendar = viewModel.addingCalendar,
+                    newCalendarUrls = viewModel.newCalendarUrls,
+                    onAddCalendar = viewModel::addCalendar,
+                    onRemoveCalendar = viewModel::removeCalendar,
+                    onRestoreCalendar = viewModel::restoreCalendar,
+                    savedCalDavUrl = viewModel.savedCalDavUrl,
+                    onCancelCalDav = viewModel::cancelCalDav,
+                    sourcesSaveCount = viewModel.sourcesSaveCount,
+                    showPhoneCalendar = writesDeviceCalendarSnapshot(),
+                    calendarPermissionOff = calendarPermissionOff,
+                    onOpenCalendarPermission = ::openCalendarPermissionSettings,
                     showServerLink = showsServerLinkSettings(),
                     serverBaseUrl = serverBaseUrl,
                     onServerBaseUrlChange = {
@@ -264,7 +315,8 @@ fun MatutineApp(
                 MatutineScreen.Edition -> EditionScreen(
                     state = viewModel.state,
                     onRetrySample = viewModel::retrySample,
-                    onOpenSettings = { screen = MatutineScreen.Settings },
+                    onOpenSettings = { screen = settingsNav.openSettings() },
+                    onOpenSources = { screen = settingsNav.openSources() },
                     showNoTopicLine = serverLink == null && ready?.let {
                         showsNoTopicLine(it.edition.isSample, viewModel.topics)
                     } == true,

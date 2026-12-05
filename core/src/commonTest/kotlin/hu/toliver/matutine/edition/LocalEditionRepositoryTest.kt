@@ -1,5 +1,7 @@
 package hu.toliver.matutine.edition
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -923,6 +925,166 @@ class LocalEditionRepositoryTest {
         assertEquals(listOf("https://example.com/rss.xml"), saved.feeds)
         assertEquals(listOf("https://example.com/new.ics"), saved.calendars)
         assertEquals(3, saved.revision)
+    }
+
+    @Test
+    fun saveCalendarUrls_keepsEveryUrlTheFeedsAndReadsEveryCalendarOnGenerate() = runTest {
+        val account = CalDavAccount(url = "https://cal.example/dav", username = "o", password = "secret")
+        val store = FakeStore(
+            sourceList = SourceList(
+                id = "sources",
+                revision = 4,
+                feeds = listOf("https://example.com/rss.xml"),
+                calendars = listOf("https://example.com/old.ics"),
+            ),
+            calDavAccount = account,
+        )
+        val reads = mutableListOf<String>()
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            timeZone = TimeZone.UTC,
+            readCalDav = { CALDAV_WITH_VTODO },
+            readFeed = { url ->
+                reads += url
+                when {
+                    url.startsWith("https://user:secret@") -> error("must not fetch credentials")
+                    url.contains("closed") -> error("offline")
+                    url.contains("html") -> NOT_A_FEED
+                    url.endsWith("old.ics") -> error("refetched")
+                    url.endsWith("first.ics") -> TODAY_ICS
+                    url.endsWith("second.ics") -> CALDAV_LATER
+                    else -> PERSONAL_RSS
+                }
+            },
+        )
+
+        repo.saveCalendarUrls(
+            listOf("https://example.com/old.ics", "  https://example.com/first.ics  ", ""),
+        ).getOrThrow()
+
+        val added = requireNotNull(store.readSourceList())
+        assertEquals(listOf("https://example.com/old.ics", "https://example.com/first.ics"), added.calendars)
+        assertEquals(listOf("https://example.com/rss.xml"), added.feeds)
+        assertEquals(account, store.readCalDavAccount())
+        assertEquals(listOf("https://example.com/first.ics"), reads)
+
+        listOf(
+            "https://example.com/closed.ics",
+            "https://example.com/html.ics",
+            "https://user:secret@example.com/private.ics",
+        ).forEach { broken ->
+            val bad = repo.saveCalendarUrls(added.calendars + broken)
+            assertTrue(bad.isFailure)
+            assertEquals(CALENDAR_LINK_DIDNT_OPEN, bad.exceptionOrNull()?.message)
+            assertEquals(added.calendars, store.readSourceList()?.calendars)
+        }
+
+        repo.saveCalendarUrls(emptyList()).getOrThrow()
+        assertEquals(emptyList(), store.readSourceList()?.calendars)
+        assertEquals(listOf("https://example.com/rss.xml"), store.readSourceList()?.feeds)
+
+        val absent = FakeStore()
+        LocalEditionRepository(absent, today = { sampleDay }).saveCalendarUrls(emptyList()).getOrThrow()
+        assertNull(absent.readSourceList())
+
+        repo.saveCalendarUrls(
+            listOf("https://example.com/first.ics", "https://example.com/second.ics"),
+        ).getOrThrow()
+        val edition = repo.generateToday().getOrThrow()
+        assertEquals(
+            listOf(
+                EditionEvent("Planning", "9:30"),
+                EditionEvent("Lunch", "12:30"),
+                EditionEvent("Solo", "15:00"),
+                EditionEvent("CalDAV review", "16:00"),
+            ),
+            edition.events,
+        )
+    }
+
+    @Test
+    fun saveFeedUrlsAndSaveCalendarUrls_concurrentValidationPreservesCrossListChanges() = runTest {
+        val feedGate = CompletableDeferred<String>()
+        val calendarGate = CompletableDeferred<String>()
+        val store = FakeStore(
+            sourceList = SourceList(
+                id = "sources",
+                revision = 2,
+                feeds = listOf("https://example.com/old.xml"),
+                calendars = listOf("https://example.com/old.ics"),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                when (url) {
+                    "https://example.com/new.xml" -> feedGate.await()
+                    "https://example.com/new.ics" -> calendarGate.await()
+                    else -> error("unexpected fetch: $url")
+                }
+            },
+        )
+
+        // Start both validations before either finishes; complete calendar first, then feed.
+        val feedJob = async {
+            repo.saveFeedUrls(listOf("https://example.com/old.xml", "https://example.com/new.xml"))
+        }
+        val calendarJob = async {
+            repo.saveCalendarUrls(listOf("https://example.com/old.ics", "https://example.com/new.ics"))
+        }
+        testScheduler.runCurrent()
+
+        calendarGate.complete(TODAY_ICS)
+        assertTrue(calendarJob.await().isSuccess)
+        assertEquals(
+            listOf("https://example.com/old.ics", "https://example.com/new.ics"),
+            store.readSourceList()?.calendars,
+        )
+
+        feedGate.complete(PERSONAL_RSS)
+        assertTrue(feedJob.await().isSuccess)
+
+        val afterBoth = requireNotNull(store.readSourceList())
+        assertEquals(
+            listOf("https://example.com/old.xml", "https://example.com/new.xml"),
+            afterBoth.feeds,
+        )
+        assertEquals(
+            listOf("https://example.com/old.ics", "https://example.com/new.ics"),
+            afterBoth.calendars,
+        )
+        assertEquals(4, afterBoth.revision)
+
+        // Removing a feed while a second calendar link is validating keeps the feed removed.
+        val secondCalendarGate = CompletableDeferred<String>()
+        val repo2 = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                if (url == "https://example.com/later.ics") secondCalendarGate.await() else error("unexpected: $url")
+            },
+        )
+        val secondCalJob = async {
+            repo2.saveCalendarUrls(afterBoth.calendars + "https://example.com/later.ics")
+        }
+        testScheduler.runCurrent()
+
+        repo2.saveFeedUrls(listOf("https://example.com/new.xml")).getOrThrow()
+        assertEquals(listOf("https://example.com/new.xml"), store.readSourceList()?.feeds)
+
+        secondCalendarGate.complete(CALDAV_LATER)
+        assertTrue(secondCalJob.await().isSuccess)
+        assertEquals(listOf("https://example.com/new.xml"), store.readSourceList()?.feeds)
+        assertEquals(
+            listOf(
+                "https://example.com/old.ics",
+                "https://example.com/new.ics",
+                "https://example.com/later.ics",
+            ),
+            store.readSourceList()?.calendars,
+        )
     }
 
     @Test
