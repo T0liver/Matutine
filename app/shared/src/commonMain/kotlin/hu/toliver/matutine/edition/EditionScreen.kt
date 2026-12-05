@@ -46,8 +46,11 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import hu.toliver.matutine.browser.openUrl
@@ -757,7 +760,12 @@ private fun LightEditStatusRow(lightEdit: LightEditHooks, savedKey: Any?) {
                 modifier = Modifier.size(EmptyStateInlineIconSize),
                 tint = colors.sig,
             )
-            Text(text = error, style = MatutineTheme.type.ui, color = colors.sig)
+            Text(
+                text = error,
+                style = MatutineTheme.type.ui,
+                color = colors.sig,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
             QuietButton(text = DISCARD_LABEL, onClick = lightEdit.onDiscard)
         }
     } else {

@@ -408,6 +408,13 @@ internal fun previewMatchesText(matches: List<String>): String =
 internal fun previewUnmatchedText(unmatched: List<String>): String =
     PREVIEW_NO_STORY_MATCHES_PREFIX + unmatched.joinToString(", ") { "$OPEN_QUOTE$it$CLOSE_QUOTE" } + "."
 
+/**
+ * "No story today matches …" lists topics left over after a story matched. A total miss uses
+ * "None of today’s stories match these topics." on its own, so the two sentences never stack.
+ */
+internal fun previewShowsUnmatchedTopics(preview: InterestsPreview): Boolean =
+    preview.lead != null && preview.unmatchedTopics.isNotEmpty()
+
 internal fun interestsKeyBindings(
     onBack: () -> Unit,
     onGenerate: (() -> Unit)? = null,
@@ -812,6 +819,8 @@ fun InterestsScreen(
                     SavedIndicator(
                         visible = draftController.showSavedQ1,
                         eventKey = draftController.savedCountQ1,
+                        // Holds its width while hidden, so the question does not wrap for 2.2s.
+                        reserveSpace = true,
                     )
                 },
             )
@@ -856,6 +865,7 @@ fun InterestsScreen(
                     SavedIndicator(
                         visible = draftController.showSavedQ2,
                         eventKey = draftController.savedCountQ2,
+                        reserveSpace = true,
                     )
                 },
             )
@@ -983,7 +993,7 @@ private fun InterestsPreviewCard(
     val colors = MatutineTheme.colors
     val type = MatutineTheme.type
     DataCard(modifier = modifier) {
-        SubHeader(PREVIEW_HEADING)
+        SubHeader(PREVIEW_HEADING, first = true)
         if (!preview.hasTopics) {
             Text(
                 text = PREVIEW_NO_TOPICS,
@@ -1042,15 +1052,15 @@ private fun InterestsPreviewCard(
                         }
                     }
                 }
-            }
-            if (preview.unmatchedTopics.isNotEmpty()) {
-                Hairline()
-                Text(
-                    text = previewUnmatchedText(preview.unmatchedTopics),
-                    style = type.ui,
-                    color = colors.ink2,
-                    modifier = Modifier.readingMeasure(type.ui),
-                )
+                if (previewShowsUnmatchedTopics(preview)) {
+                    Hairline()
+                    Text(
+                        text = previewUnmatchedText(preview.unmatchedTopics),
+                        style = type.ui,
+                        color = colors.ink2,
+                        modifier = Modifier.readingMeasure(type.ui),
+                    )
+                }
             }
         }
     }

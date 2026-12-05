@@ -1188,7 +1188,10 @@ private fun AdminGroupBlock(
                 }
                 .focusRing(MatutineShapes.sm)
                 .focusRequester(focusRequester)
-                .focusable(),
+                .focusable()
+                // The jump target is this box. Merge the heading into it so a screen reader
+                // hears the group name when focus lands here.
+                .semantics(mergeDescendants = true) { },
         ) {
             GroupHeader(
                 text = group.title,

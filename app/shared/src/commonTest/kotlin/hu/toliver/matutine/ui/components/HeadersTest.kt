@@ -38,6 +38,12 @@ class HeadersTest {
     fun theSubHeaderHas24dpAboveAnd8dpBelow() {
         assertEquals(24.dp, SubHeaderTopSpace)
         assertEquals(8.dp, SubHeaderBottomSpace)
+        assertEquals(24.dp, subHeaderTopSpace(first = false))
+    }
+
+    @Test
+    fun theFirstSubHeaderInACardDropsItsTopSpace() {
+        assertEquals(0.dp, subHeaderTopSpace(first = true))
     }
 
     @Test

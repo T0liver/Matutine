@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -27,8 +28,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
@@ -55,6 +66,12 @@ private val LightEditBleed: Dp = Space.s1
 /** The edge of the editing box. */
 private val LightEditEdgeWidth: Dp = 1.dp
 
+/**
+ * A multi-line editor would otherwise keep Tab inside the field. Tab and Shift+Tab leave it;
+ * a single line already does.
+ */
+internal fun lightEditTabLeavesField(singleLine: Boolean): Boolean = !singleLine
+
 @Composable
 fun LightEditLine(
     text: String,
@@ -74,6 +91,7 @@ fun LightEditLine(
     var hadFocus by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val colors = MatutineTheme.colors
+    val focusManager = LocalFocusManager.current
     val shape = MatutineShapes.xs
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
@@ -125,6 +143,14 @@ fun LightEditLine(
         modifier = modifier
             .fillMaxWidth()
             .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                if (!lightEditTabLeavesField(singleLine)) return@onPreviewKeyEvent false
+                if (event.type != KeyEventType.KeyDown || event.key != Key.Tab) return@onPreviewKeyEvent false
+                if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return@onPreviewKeyEvent false
+                val direction = if (event.isShiftPressed) FocusDirection.Previous else FocusDirection.Next
+                focusManager.moveFocus(direction)
+                true
+            }
             .onFocusChanged { focus ->
                 // The first callback reports "not focused" before requestFocus lands; only a
                 // loss that follows a gain is a blur.

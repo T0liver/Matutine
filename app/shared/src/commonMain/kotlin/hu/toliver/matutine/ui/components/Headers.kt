@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import hu.toliver.matutine.ui.theme.InputKind
 import hu.toliver.matutine.ui.theme.LocalInputKind
 import hu.toliver.matutine.ui.theme.MatutineTheme
@@ -47,6 +48,12 @@ internal val SubHeaderTopSpace: Dp = Space.s6
 
 /** [SubHeader]: 8dp below. */
 internal val SubHeaderBottomSpace: Dp = Space.s2
+
+/**
+ * Space above a [SubHeader]. The first item in a padded card drops it: the card's own padding
+ * is the inset, so the 24dp does not stack on top of that padding.
+ */
+internal fun subHeaderTopSpace(first: Boolean): Dp = if (first) 0.dp else SubHeaderTopSpace
 
 /** The section label is set in capitals at the call site, not in the style. */
 internal fun sectionHeaderText(text: String): String = text.uppercase()
@@ -140,17 +147,22 @@ fun GroupHeader(
 
 /**
  * A sub-heading inside a group: News, Calendars, With these topics, Keys. `sub` style (Schibsted
- * Grotesk 16sp 600), `ink`, 24dp above and 8dp below.
+ * Grotesk 16sp 600), `ink`, 24dp above and 8dp below. Set [first] when this heading is the first
+ * item in a padded card, so that 24dp does not sit on top of the card's padding.
  */
 @Composable
-fun SubHeader(text: String, modifier: Modifier = Modifier) {
+fun SubHeader(
+    text: String,
+    modifier: Modifier = Modifier,
+    first: Boolean = false,
+) {
     Text(
         text = text,
         style = MatutineTheme.type.sub,
         color = MatutineTheme.colors.ink,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = SubHeaderTopSpace, bottom = SubHeaderBottomSpace)
+            .padding(top = subHeaderTopSpace(first), bottom = SubHeaderBottomSpace)
             .semantics { heading() },
     )
 }

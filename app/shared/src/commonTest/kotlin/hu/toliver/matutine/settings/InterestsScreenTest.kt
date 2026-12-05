@@ -361,6 +361,7 @@ class InterestsScreenTest {
         assertTrue(preview.then.isEmpty())
         assertEquals(listOf("Technology", "bike"), preview.unmatchedTopics)
         assertEquals("No story today matches “Technology”, “bike”.", previewUnmatchedText(preview.unmatchedTopics))
+        assertFalse(previewShowsUnmatchedTopics(preview))
     }
 
     @Test
@@ -385,6 +386,7 @@ class InterestsScreenTest {
         assertEquals(listOf("Matches “Finance”", "Matches “Technology”", "Matches “Technology”"), preview.then.map { previewMatchesText(it.matches) })
         assertEquals(listOf("bike"), preview.unmatchedTopics)
         assertEquals("No story today matches “bike”.", previewUnmatchedText(preview.unmatchedTopics))
+        assertTrue(previewShowsUnmatchedTopics(preview))
     }
 
     @Test

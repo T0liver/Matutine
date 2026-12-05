@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -56,14 +57,16 @@ internal fun savedShouldAppear(visible: Boolean, eventKey: Any?, lastShownKey: A
  * A check and "Saved." in `meta`. It appears when [visible] is true and [eventKey] has changed
  * since it last appeared, stays for 2.2 seconds, then fades over `motion.standard` (under
  * reduced motion it just disappears). Pass something that changes with each save as
- * [eventKey], a counter or the time of the save. Hidden, it takes no room and says nothing.
- * It is announced once, politely, when it appears.
+ * [eventKey], a counter or the time of the save. Hidden, it takes no room and says nothing,
+ * unless [reserveSpace] is set: then the hidden row keeps its width so a long heading beside
+ * it does not reflow when "Saved." appears. It is announced once, politely, when it appears.
  */
 @Composable
 fun SavedIndicator(
     visible: Boolean,
     eventKey: Any?,
     modifier: Modifier = Modifier,
+    reserveSpace: Boolean = false,
 ) {
     var shown by remember { mutableStateOf(false) }
     var lastShownKey by remember { mutableStateOf<Any?>(NoEventYet) }
@@ -85,13 +88,20 @@ fun SavedIndicator(
         animationSpec = tween(MatutineMotion.standard),
         label = "savedIndicatorAlpha",
     )
-    if (!shown && alpha == 0f) return
+    val hidden = !shown && alpha == 0f
+    if (hidden && !reserveSpace) return
 
     val colors = MatutineTheme.colors
+    // A reserved hidden row must not be read out: it is only holding the heading's width.
+    val semanticsModifier = if (hidden) {
+        Modifier.clearAndSetSemantics { }
+    } else {
+        Modifier.semantics(mergeDescendants = true) { liveRegion = NoticeLiveRegion }
+    }
     Row(
         modifier = modifier
             .graphicsLayer { this.alpha = alpha }
-            .semantics(mergeDescendants = true) { liveRegion = NoticeLiveRegion },
+            .then(semanticsModifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.s1),
     ) {

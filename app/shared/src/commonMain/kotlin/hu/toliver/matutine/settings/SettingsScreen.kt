@@ -52,6 +52,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -1038,6 +1040,7 @@ private fun SettingsGroupHeader(
                 .fillMaxWidth()
                 .then(if (isFirst) Modifier else Modifier.padding(top = NonFirstHeaderTopOffset))
                 .height(Space.s8)
+                .semantics { contentDescription = group.title }
                 .then(anchorModifier),
         )
     }

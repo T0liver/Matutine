@@ -7,9 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -68,7 +67,10 @@ sealed interface BarStart {
     ) : BarStart
 }
 
-/** The bar is 56dp on Compact and Medium, and 64dp on Expanded. */
+/**
+ * The bar is at least 56dp on Compact and Medium, and at least 64dp on Expanded. It grows past
+ * that when the centre (a wrapped status at large text) is taller, so nothing is clipped.
+ */
 internal fun barHeight(widthClass: WidthClass): Dp = when (widthClass) {
     WidthClass.Compact, WidthClass.Medium -> 56.dp
     WidthClass.Expanded -> 64.dp
@@ -151,18 +153,19 @@ fun ShellScope.AppBar(
     val centerSlot = if (barShowsCenter(widthClass)) center else null
     val hang = barHang(inputKind)
 
+    val minHeight = barHeight(widthClass)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(barHeight(widthClass))
+            .heightIn(min = minHeight)
             .background(colors.bg),
     ) {
         Row(
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(Alignment.Center)
                 .widthIn(max = contentWidth + gutter * 2)
                 .fillMaxWidth()
-                .fillMaxHeight()
+                .heightIn(min = minHeight)
                 .padding(horizontal = gutter),
             verticalAlignment = Alignment.CenterVertically,
         ) {
