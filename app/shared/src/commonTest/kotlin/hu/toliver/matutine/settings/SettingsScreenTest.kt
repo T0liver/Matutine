@@ -4,6 +4,9 @@ import androidx.compose.ui.input.key.Key
 import hu.toliver.matutine.edition.EDITION_THEME_DARK
 import hu.toliver.matutine.edition.EDITION_THEME_LIGHT
 import hu.toliver.matutine.edition.EDITION_THEME_SYSTEM
+import hu.toliver.matutine.ui.components.chipSummaryDescription
+import hu.toliver.matutine.ui.components.chipSummaryOverflow
+import hu.toliver.matutine.ui.components.chipSummaryVisible
 import hu.toliver.matutine.ui.components.shell.CommandSource
 import hu.toliver.matutine.ui.components.shell.KeyPress
 import hu.toliver.matutine.ui.components.shell.commandRowsFor
@@ -327,5 +330,45 @@ class SettingsScreenTest {
         assertEquals("Removed dev-wire.example.", removedSourceMessage("dev-wire.example"))
         assertEquals("New. It joins the next edition.", sourceRowMeta("https://example.com/rss", isNew = true))
         assertEquals("https://example.com/rss", sourceRowMeta("https://example.com/rss", isNew = false))
+    }
+
+    @Test
+    fun interestSummaryChipsMarksOwnTopicsAndDayLinesOnGlideAndSupportsOverflowAndEmpty() {
+        assertEquals(emptyList(), interestSummaryChips(emptyList()))
+        assertEquals(
+            "Interests: No topics yet",
+            chipSummaryDescription("Interests", emptyList(), "No topics yet"),
+        )
+
+        val topics = listOf(
+            "Technology",
+            "Finance",
+            "Rust",
+            "Dentist at three",
+            "Science",
+            "Sports",
+            "Culture",
+            "School pickup",
+        )
+        val chips = interestSummaryChips(topics)
+        assertEquals(
+            listOf(
+                "Technology" to false,
+                "Finance" to false,
+                "Rust" to true,
+                "Dentist at three" to true,
+                "Science" to false,
+                "Sports" to false,
+                "Culture" to false,
+                "School pickup" to true,
+            ),
+            chips,
+        )
+        assertEquals(6, chipSummaryVisible(chips, 6).size)
+        assertEquals(2, chipSummaryOverflow(chips.size, 6))
+        assertEquals(
+            "Interests: Technology, Finance, Rust, Dentist at three, Science, Sports, Culture, School pickup",
+            chipSummaryDescription("Interests", chips.map { it.first }, "No topics yet"),
+        )
     }
 }

@@ -2,7 +2,6 @@ package hu.toliver.matutine.settings
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -16,13 +15,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +62,7 @@ import hu.toliver.matutine.edition.EDITION_THEME_LIGHT
 import hu.toliver.matutine.edition.EDITION_THEME_OPTIONS
 import hu.toliver.matutine.edition.EDITION_THEME_SYSTEM
 import hu.toliver.matutine.ui.components.AppTextField
+import hu.toliver.matutine.ui.components.ChipSummaryRow
 import hu.toliver.matutine.ui.components.GroupHeader
 import hu.toliver.matutine.ui.components.KeyHint
 import hu.toliver.matutine.ui.components.KeyShortcut
@@ -118,8 +116,6 @@ private val SettingsIndexGap: Dp = Space.s16
 /** Combined width of index + gap + form, centered inside the 1200dp container. */
 private val SettingsExpandedRowMaxWidth: Dp = SettingsIndexWidth + SettingsIndexGap + SettingsFormMaxWidth
 
-private val SettingsChevronSize: Dp = Space.s5
-
 /** Vertical offset from the top of a non-first [GroupHeader] to its title row (32dp + 1dp + 32dp). */
 private val NonFirstHeaderTopOffset: Dp = Space.s8 * 2 + Space.s1 / 4
 
@@ -135,6 +131,7 @@ private const val FORGET_SERVER_LABEL = "Forget server"
 private const val GEMINI_KEY_LABEL = "Gemini key"
 private const val GEMINI_KEY_HELP = "Without a key, the briefing is assembled from headlines."
 private const val INTERESTS_LABEL = "Interests"
+private const val NO_TOPICS_YET_LABEL = "No topics yet"
 private const val NOTIFICATION_TIME_LABEL = "Notification time"
 private const val NOTIFICATION_TEXT_LABEL = "Notification text"
 private const val THEME_LABEL = "Theme"
@@ -153,6 +150,19 @@ internal const val MaxDynamicSourceRows: Int = 3
 
 internal val GenerateEditionShortcut = KeyShortcut(key = Key.Enter, ctrl = true, label = "Ctrl Enter")
 internal val ReturnToEditionShortcut = KeyShortcut(key = Key.Escape, label = "Esc")
+
+private val KnownInterestChoices: Set<String> = InterestChoices.toSet()
+
+/**
+ * Maps saved topics to `(label, own)` pairs for [ChipSummaryRow]: preset [InterestChoices]
+ * render on `surf` (`own = false`), while own topics and day lines render on `glide`
+ * (`own = true`).
+ */
+internal fun interestSummaryChips(topics: List<String>): List<Pair<String, Boolean>> =
+    topics
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map { topic -> topic to (topic !in KnownInterestChoices) }
 
 /** The six settings groups in display order (spec §4.2). */
 internal enum class SettingsGroupId(val key: String, val title: String) {
@@ -465,6 +475,9 @@ fun SettingsScreen(
     showPhoneCalendar: Boolean = false,
     calendarPermissionOff: Boolean = false,
     onOpenCalendarPermission: () -> Unit = {},
+    topics: List<String> = emptyList(),
+    interestsSaved: Boolean = false,
+    interestsSaveCount: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val hasNotificationTime =
@@ -703,6 +716,9 @@ fun SettingsScreen(
             },
             briefingSaved = briefingSaved,
             briefingSaveEvent = briefingSaveEvent,
+            topics = topics,
+            interestsSaved = interestsSaved,
+            interestsSaveCount = interestsSaveCount,
             onOpenInterests = onOpenInterests,
             notificationTime = notificationTime,
             onNotificationTimeChange = onNotificationTimeChange,
@@ -819,6 +835,9 @@ fun SettingsScreen(
                                 keyHint = keyHint,
                                 isFirst = isFirst,
                                 anchorModifier = anchorModifier,
+                                topics = state.topics,
+                                saved = state.interestsSaved,
+                                savedEventKey = state.interestsSaveCount,
                                 onOpenInterests = state.onOpenInterests,
                             )
                             SettingsGroupId.Notification -> NotificationGroup(
@@ -981,6 +1000,9 @@ private data class SettingsFormState(
     val onSaveGeminiKey: () -> Unit,
     val briefingSaved: Boolean,
     val briefingSaveEvent: Int,
+    val topics: List<String>,
+    val interestsSaved: Boolean,
+    val interestsSaveCount: Int,
     val onOpenInterests: () -> Unit,
     val notificationTime: String?,
     val onNotificationTimeChange: ((String) -> Unit)?,
@@ -1187,57 +1209,26 @@ private fun InterestsGroup(
     keyHint: String,
     isFirst: Boolean,
     anchorModifier: Modifier,
+    topics: List<String>,
+    saved: Boolean,
+    savedEventKey: Int,
     onOpenInterests: () -> Unit,
 ) {
-    val colors = MatutineTheme.colors
-    val inputKind = LocalInputKind.current
-    val shape = MatutineShapes.md
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val pointer = inputKind == InputKind.Pointer
-    val targetFill = if (pressed && pointer) colors.press else colors.press.copy(alpha = 0f)
-    val pressFill by animateColorAsState(targetFill, animationSpec = tween(MatutineMotion.fast), label = "interestsPress")
-
+    val chips = remember(topics) { interestSummaryChips(topics) }
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsGroupHeader(
             group = SettingsGroupId.Interests,
             keyHint = keyHint,
             isFirst = isFirst,
             anchorModifier = anchorModifier,
+            trailing = { SavedIndicator(visible = saved, eventKey = savedEventKey) },
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = controlHeight(inputKind))
-                .focusRing(shape)
-                .hoverTint(shape, interactionSource)
-                .clip(shape)
-                .drawBehind { drawRect(pressFill) }
-                .pointerHoverIcon(PointerIcon.Hand)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = if (inputKind == InputKind.Touch) LocalIndication.current else null,
-                    role = Role.Button,
-                    onClick = onOpenInterests,
-                )
-                .minTouchTarget()
-                .padding(horizontal = Space.s2),
-            horizontalArrangement = Arrangement.spacedBy(Space.s2),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = INTERESTS_LABEL,
-                style = MatutineTheme.type.rowTitle,
-                color = colors.ink,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(
-                imageVector = MatutineIcons.Chevron,
-                contentDescription = null,
-                modifier = Modifier.size(SettingsChevronSize),
-                tint = colors.ink2,
-            )
-        }
+        ChipSummaryRow(
+            chips = chips,
+            emptyLabel = NO_TOPICS_YET_LABEL,
+            contentDescription = INTERESTS_LABEL,
+            onClick = onOpenInterests,
+        )
     }
 }
 

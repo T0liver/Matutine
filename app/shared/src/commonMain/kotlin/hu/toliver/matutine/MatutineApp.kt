@@ -7,6 +7,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,6 +94,47 @@ internal class SettingsNavigationState {
     }
 }
 
+/**
+ * Tracks whether returning from `Interests(returnToSettings = true)` to Settings followed a
+ * change to `topics` or `dayLines`, so Settings' Interests header shows `"Saved."` once on return
+ * and never on an unrelated visit to Settings.
+ */
+internal class InterestsReturnTracker {
+    private var snapshotOnOpen: Pair<List<String>, List<String>>? = null
+
+    var savedEventCount: Int by mutableIntStateOf(0)
+        private set
+
+    var showSavedOnSettings: Boolean by mutableStateOf(false)
+        private set
+
+    fun openFromSettings(
+        currentTopics: List<String>,
+        dayLines: List<String> = emptyList(),
+    ): MatutineScreen.Interests {
+        snapshotOnOpen = currentTopics to dayLines
+        showSavedOnSettings = false
+        return MatutineScreen.Interests(returnToSettings = true)
+    }
+
+    fun onReturnToSettings(
+        currentTopics: List<String>,
+        dayLines: List<String> = emptyList(),
+    ) {
+        val snapshot = snapshotOnOpen
+        snapshotOnOpen = null
+        if (snapshot != null && (currentTopics != snapshot.first || dayLines != snapshot.second)) {
+            savedEventCount += 1
+            showSavedOnSettings = true
+        }
+    }
+
+    fun clearOnLeaveSettings() {
+        snapshotOnOpen = null
+        showSavedOnSettings = false
+    }
+}
+
 class WindowFlush {
     var saveOpenTypewriter: ((() -> Unit) -> Unit)? = null
 }
@@ -142,6 +184,7 @@ fun MatutineApp(
     }
     var screen by remember { mutableStateOf<MatutineScreen>(MatutineScreen.Edition) }
     val settingsNav = remember { SettingsNavigationState() }
+    val interestsTracker = remember { InterestsReturnTracker() }
     val settingsSection = settingsNav.initialSection
     var typewriterDraft by remember { mutableStateOf("") }
     var typewriterSessionSaved by remember { mutableStateOf(false) }
@@ -150,6 +193,8 @@ fun MatutineApp(
             if (screen == MatutineScreen.Typewriter) {
                 viewModel.escapeTypewriter(typewriterDraft) { screen = MatutineScreen.Edition }
             } else {
+                settingsNav.clearInitialSection()
+                interestsTracker.clearOnLeaveSettings()
                 screen = MatutineScreen.Edition
             }
         }
@@ -162,6 +207,8 @@ fun MatutineApp(
                     screen = MatutineScreen.Edition
                 }
             } else {
+                settingsNav.clearInitialSection()
+                interestsTracker.clearOnLeaveSettings()
                 viewModel.generate()
                 screen = MatutineScreen.Edition
             }
@@ -180,7 +227,18 @@ fun MatutineApp(
     val themePicker = showsThemePicker()
     val settingsVisibility = phoneSettingsVisibility(serverLink != null)
     val goBack: () -> Unit = {
-        if (screen == MatutineScreen.Settings) settingsNav.clearInitialSection()
+        when (val current = screen) {
+            MatutineScreen.Settings -> {
+                settingsNav.clearInitialSection()
+                interestsTracker.clearOnLeaveSettings()
+            }
+            is MatutineScreen.Interests -> {
+                if (current.returnToSettings) {
+                    interestsTracker.onReturnToSettings(viewModel.topics, viewModel.dayLines)
+                }
+            }
+            MatutineScreen.Edition, MatutineScreen.Typewriter -> Unit
+        }
         screen.backTarget()?.let { screen = it }
     }
     PlatformBackHandler(enabled = screen.backTarget() != null, onBack = goBack)
@@ -207,9 +265,10 @@ fun MatutineApp(
                     geminiKey = viewModel.geminiKey,
                     onGeminiKeyChange = viewModel::updateGeminiKey,
                     onSaveGeminiKey = viewModel::saveGeminiKey,
-                    onOpenInterests = { screen = MatutineScreen.Interests(returnToSettings = true) },
+                    onOpenInterests = { screen = interestsTracker.openFromSettings(viewModel.topics, viewModel.dayLines) },
                     onGenerate = {
                         settingsNav.clearInitialSection()
+                        interestsTracker.clearOnLeaveSettings()
                         viewModel.generate()
                         screen = MatutineScreen.Edition
                     },
@@ -246,6 +305,9 @@ fun MatutineApp(
                     showPhoneCalendar = writesDeviceCalendarSnapshot(),
                     calendarPermissionOff = calendarPermissionOff,
                     onOpenCalendarPermission = ::openCalendarPermissionSettings,
+                    topics = viewModel.topics,
+                    interestsSaved = interestsTracker.showSavedOnSettings,
+                    interestsSaveCount = interestsTracker.savedEventCount,
                     showServerLink = showsServerLinkSettings(),
                     serverBaseUrl = serverBaseUrl,
                     onServerBaseUrlChange = {
@@ -283,6 +345,7 @@ fun MatutineApp(
                     onSave = { topics ->
                         if (viewModel.saveTopics(topics)) {
                             screen = if (current.returnToSettings) {
+                                interestsTracker.onReturnToSettings(viewModel.topics, viewModel.dayLines)
                                 MatutineScreen.Settings
                             } else {
                                 MatutineScreen.Edition
@@ -294,6 +357,8 @@ fun MatutineApp(
                     themeMode = ThemeMode.fromId(viewModel.editionTheme),
                     onSelectTheme = { viewModel.saveEditionTheme(it.id) },
                     onGenerate = {
+                        settingsNav.clearInitialSection()
+                        interestsTracker.clearOnLeaveSettings()
                         viewModel.generate()
                         screen = MatutineScreen.Edition
                     },
@@ -302,8 +367,10 @@ fun MatutineApp(
                     onSaveWithDayLines = { topics, dayLines ->
                         if (viewModel.saveTopics(topics, dayLines)) {
                             screen = if (current.returnToSettings) {
+                                interestsTracker.onReturnToSettings(viewModel.topics, viewModel.dayLines)
                                 MatutineScreen.Settings
                             } else {
+                                interestsTracker.clearOnLeaveSettings()
                                 MatutineScreen.Edition
                             }
                         }
