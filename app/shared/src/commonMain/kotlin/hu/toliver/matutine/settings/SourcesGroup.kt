@@ -50,6 +50,8 @@ import hu.toliver.matutine.ui.components.paper.SourceWeightControl
 import hu.toliver.matutine.ui.components.paper.SourceWeightHelpLine
 import hu.toliver.matutine.ui.components.paper.SourceWeightLabel
 import hu.toliver.matutine.ui.components.paper.calendarEventsTodayLabel
+import hu.toliver.matutine.ui.components.paper.calendarFailureText
+import hu.toliver.matutine.ui.components.paper.countEventsForCalendar
 import hu.toliver.matutine.ui.components.paper.countStoriesForFeed
 import hu.toliver.matutine.ui.components.paper.feedFailureNotesByIndex
 import hu.toliver.matutine.ui.components.paper.feedStoriesTodayLabel
@@ -451,21 +453,24 @@ internal fun SourcesGroup(
                     val expanded = expandedSourceKey == rowKey
                     val isNew = url in newCalendarUrls
                     val rowPaused = !entry.on
-                    val eventCount = edition?.events?.size ?: 0
+                    val failureText = calendarFailureText(edition, entry)
+                    val rowError = failureText != null
+                    val eventCount = countEventsForCalendar(edition, entry)
                     val rowMeta = when {
                         isNew -> NEW_SOURCE_META
                         else -> calendarEventsTodayLabel(eventCount)
                     }
                     SourceRow(
                         name = displayName,
-                        meta = rowMeta,
+                        meta = failureText ?: rowMeta,
                         monogram = { Monogram(icon = MatutineIcons.Calendar) },
                         expanded = expanded,
                         onToggle = {
                             onExpandedSourceKeyChange(if (expanded) null else rowKey)
                         },
+                        error = rowError,
                         paused = rowPaused,
-                        trailing = if (pointerControls && entry.on) {
+                        trailing = if (pointerControls && !rowError && entry.on) {
                             {
                                 SegmentedChoice(
                                     options = SourceWeightChoices,
@@ -484,14 +489,14 @@ internal fun SourcesGroup(
                             }
                         },
                         panel = {
-                            if (!pointerControls && entry.on) {
+                            if (!pointerControls && !rowError && entry.on) {
                                 SourceWeightControl(
                                     weight = entry.weight,
                                     onWeightChange = { onCalendarWeightChange(index, it) },
                                     showHelp = true,
                                     fillWidth = inputKind == InputKind.Touch,
                                 )
-                            } else if (pointerControls && entry.on) {
+                            } else if (pointerControls && !rowError && entry.on) {
                                 Text(
                                     text = sourceWeightHelp(entry.weight),
                                     style = MatutineTheme.type.ui,

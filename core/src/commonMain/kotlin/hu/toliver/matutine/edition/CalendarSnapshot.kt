@@ -41,22 +41,37 @@ fun CalendarOccurrence.startsOn(day: LocalDate, zone: TimeZone): Boolean {
     return startDate == day
 }
 
-/** Identity is start, end, and trimmed title at second precision. Source is not part of it. */
+/**
+ * Identity is start, end, and trimmed title at second precision. Source is not part of it.
+ * [sourceAddresses] lines up with [sources]; a missing list leaves those events blank.
+ * The first copy of an event keeps its address.
+ */
 fun editionEventsFrom(
     sources: List<List<CalendarOccurrence>>,
     day: LocalDate,
     zone: TimeZone,
+    sourceAddresses: List<List<String>> = emptyList(),
 ): List<EditionEvent> {
     val seen = mutableSetOf<Triple<Long, Long, String>>()
-    return sources.flatten()
-        .filter { it.startsOn(day, zone) }
-        .sortedWith(compareBy({ it.startEpochSecond }, { it.title.trim() }))
-        .mapNotNull { occurrence ->
+    val tagged = sources.flatMapIndexed { sourceIndex, occurrences ->
+        val addresses = sourceAddresses.getOrNull(sourceIndex).orEmpty()
+        occurrences.mapIndexed { index, occurrence ->
+            occurrence to addresses.getOrElse(index) { "" }
+        }
+    }
+    return tagged
+        .filter { (occurrence, _) -> occurrence.startsOn(day, zone) }
+        .sortedWith(compareBy({ it.first.startEpochSecond }, { it.first.title.trim() }))
+        .mapNotNull { (occurrence, address) ->
             val title = occurrence.title.trim()
             if (title.isEmpty()) return@mapNotNull null
             val identity = Triple(occurrence.startEpochSecond, occurrence.endEpochSecond, title)
             if (!seen.add(identity)) return@mapNotNull null
-            EditionEvent(title = title, timeLabel = visibleStart(occurrence, zone))
+            EditionEvent(
+                title = title,
+                timeLabel = visibleStart(occurrence, zone),
+                sourceAddress = address,
+            )
         }
 }
 

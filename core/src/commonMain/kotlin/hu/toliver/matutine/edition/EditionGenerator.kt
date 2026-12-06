@@ -22,17 +22,24 @@ object EditionGenerator {
         topics: List<String> = emptyList(),
         events: List<EditionEvent> = emptyList(),
         weights: List<SourceWeight> = emptyList(),
+        addresses: List<String> = emptyList(),
     ): Edition {
         if (parsed.none { it.isSuccess }) {
             error(FEED_DIDNT_LOAD)
         }
         val activeTopics = topics.map { it.trim() }.filter { it.isNotEmpty() }
         val kept = ArrayList<SourcedItem>()
+        val failedFeedAddresses = ArrayList<String>()
         parsed.forEachIndexed { sourceIndex, result ->
-            val items = result.getOrNull() ?: return@forEachIndexed
+            val address = addresses.getOrNull(sourceIndex).orEmpty()
+            val items = result.getOrNull()
+            if (items == null) {
+                if (sourceIndex < addresses.size) failedFeedAddresses += address
+                return@forEachIndexed
+            }
             val cap = (weights.getOrNull(sourceIndex) ?: SourceWeight.Normal).storyCap()
             selectForSource(items, cap, activeTopics).forEach { item ->
-                kept += SourcedItem(item, kept.size)
+                kept += SourcedItem(item, kept.size, address)
             }
         }
         val stories = kept.sortedWith(pageOrder(activeTopics)).mapIndexed { index, sourced ->
@@ -43,6 +50,7 @@ object EditionGenerator {
                 deck = item.deck,
                 sourceUrl = item.sourceUrl,
                 rank = rankForSourceOrder(index),
+                sourceAddress = sourced.sourceAddress,
             )
         }
         val personal = existing != null && !existing.isSample
@@ -60,11 +68,16 @@ object EditionGenerator {
             events = events,
             tasks = emptyList(),
             sourceNotes = List(failures) { FEED_DIDNT_LOAD },
+            failedFeedAddresses = failedFeedAddresses,
         )
     }
 }
 
-private data class SourcedItem(val item: FeedItem, val sourceOrder: Int)
+private data class SourcedItem(
+    val item: FeedItem,
+    val sourceOrder: Int,
+    val sourceAddress: String,
+)
 
 /**
  * Keeps at most [cap] items. Topic fit decides which ones stay.

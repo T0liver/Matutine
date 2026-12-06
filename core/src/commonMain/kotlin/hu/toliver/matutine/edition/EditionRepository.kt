@@ -498,16 +498,7 @@ class LocalEditionRepository(
         val arrived = if (replaceExisting) null else store.loadMorningEdition(date.toDayKey())
         if (arrived != null) return arrived
         recordDeviceCalendar(date)
-        val calDav = readCalDavOccurrences()
-        val events = editionEventsFrom(
-            sources = listOf(
-                readIcsOccurrences(list, date, timeZone),
-                store.readCalendarSnapshot()?.occurrences.orEmpty(),
-                calDav.occurrences,
-            ),
-            day = date,
-            zone = timeZone,
-        )
+        val todayEvents = readTodayEvents(list, date)
         val existing = store.loadMorningEdition(date.toDayKey())
         if (!replaceExisting && existing != null) return existing
         val edition = EditionGenerator.fromFeedResults(
@@ -515,14 +506,11 @@ class LocalEditionRepository(
             parsed = feeds.parsed,
             existing = existing,
             topics = store.readSettings()?.topics.orEmpty(),
-            events = events,
+            events = todayEvents.events,
             weights = feeds.weights,
+            addresses = feeds.addresses,
         )
-        val noted = if (calDav.notes.isEmpty()) {
-            edition
-        } else {
-            edition.copy(sourceNotes = edition.sourceNotes + calDav.notes)
-        }
+        val noted = edition.withTodayEventNotes(todayEvents)
         val next = if (replaceExisting && existing != null && !existing.isSample) {
             keepMorningEdits(existing, noted)
         } else {
@@ -543,29 +531,17 @@ class LocalEditionRepository(
         val list = store.readSourceList() ?: error(FEED_DIDNT_LOAD)
         val feeds = readActiveFeeds(list)
         recordDeviceCalendar(date)
-        val calDav = readCalDavOccurrences()
-        val events = editionEventsFrom(
-            sources = listOf(
-                readIcsOccurrences(list, date, timeZone),
-                store.readCalendarSnapshot()?.occurrences.orEmpty(),
-                calDav.occurrences,
-            ),
-            day = date,
-            zone = timeZone,
-        )
+        val todayEvents = readTodayEvents(list, date)
         val edition = EditionGenerator.fromFeedResults(
             date = date,
             parsed = feeds.parsed,
             existing = null,
             topics = store.readSettings()?.topics.orEmpty(),
-            events = events,
+            events = todayEvents.events,
             weights = feeds.weights,
+            addresses = feeds.addresses,
         )
-        val noted = if (calDav.notes.isEmpty()) {
-            edition
-        } else {
-            edition.copy(sourceNotes = edition.sourceNotes + calDav.notes)
-        }
+        val noted = edition.withTodayEventNotes(todayEvents)
         val extra = withModelBriefing(noted).copy(
             id = nextExtraId(dayKey),
             revision = 1,
@@ -642,23 +618,48 @@ class LocalEditionRepository(
         }
     }
 
+    private suspend fun readTodayEvents(list: SourceList, date: LocalDate): TodayEvents {
+        val ics = readIcsOccurrences(list, date, timeZone)
+        val calDav = readCalDavOccurrences()
+        val events = editionEventsFrom(
+            sources = listOf(
+                ics.occurrences,
+                store.readCalendarSnapshot()?.occurrences.orEmpty(),
+                calDav.occurrences,
+            ),
+            day = date,
+            zone = timeZone,
+            sourceAddresses = listOf(ics.addresses),
+        )
+        return TodayEvents(
+            events = events,
+            failedCalendarAddresses = ics.failedAddresses,
+            calDavNotes = calDav.notes,
+        )
+    }
+
     private suspend fun readIcsOccurrences(
         list: SourceList,
         day: LocalDate,
         zone: TimeZone,
-    ): List<CalendarOccurrence> {
-        val kept = ArrayList<CalendarOccurrence>()
+    ): IcsRead {
+        val occurrences = ArrayList<CalendarOccurrence>()
+        val addresses = ArrayList<String>()
+        val failedAddresses = ArrayList<String>()
         for (entry in list.resolvedCalendarEntries()) {
             if (!entry.on || entry.address.isBlank() || calendarUrlSendsPassword(entry.address)) continue
-            val occurrences = try {
+            val parsed = try {
                 parseIcsOccurrences(readDocument(entry.address), zone)
             } catch (error: Throwable) {
                 rethrowCancellation(error)
-                emptyList()
+                failedAddresses += entry.address
+                continue
             }
-            kept += capCalendarOccurrencesForDay(occurrences, day, zone, entry.weight)
+            val capped = capCalendarOccurrencesForDay(parsed, day, zone, entry.weight)
+            occurrences += capped
+            repeat(capped.size) { addresses += entry.address }
         }
-        return kept
+        return IcsRead(occurrences, addresses, failedAddresses)
     }
 
     /**
@@ -681,11 +682,12 @@ class LocalEditionRepository(
     private data class ActiveFeeds(
         val parsed: List<Result<List<FeedItem>>>,
         val weights: List<SourceWeight>,
+        val addresses: List<String>,
     )
 
     /**
      * Reads sources that are switched on. A paused source is not fetched and is not a failure.
-     * [ActiveFeeds.weights] lines up with [ActiveFeeds.parsed], including failed reads.
+     * [ActiveFeeds.weights] and [ActiveFeeds.addresses] line up with [ActiveFeeds.parsed], including failed reads.
      */
     private suspend fun readActiveFeeds(list: SourceList): ActiveFeeds {
         val active = list.resolvedFeedEntries().filter { it.on }
@@ -694,7 +696,11 @@ class LocalEditionRepository(
             runCatching { parseFeedDocument(readDocument(entry.address)) }
         }
         if (parsed.none { it.isSuccess }) error(FEED_DIDNT_LOAD)
-        return ActiveFeeds(parsed = parsed, weights = active.map { it.weight })
+        return ActiveFeeds(
+            parsed = parsed,
+            weights = active.map { it.weight },
+            addresses = active.map { it.address },
+        )
     }
 
     private suspend fun readDocument(url: String): String =
@@ -723,6 +729,26 @@ private data class CalDavRead(
     val occurrences: List<CalendarOccurrence>,
     val notes: List<String>,
 )
+
+private data class IcsRead(
+    val occurrences: List<CalendarOccurrence>,
+    val addresses: List<String>,
+    val failedAddresses: List<String>,
+)
+
+private data class TodayEvents(
+    val events: List<EditionEvent>,
+    val failedCalendarAddresses: List<String>,
+    val calDavNotes: List<String>,
+)
+
+private fun Edition.withTodayEventNotes(today: TodayEvents): Edition {
+    if (today.calDavNotes.isEmpty() && today.failedCalendarAddresses.isEmpty()) return this
+    return copy(
+        sourceNotes = sourceNotes + today.calDavNotes,
+        failedCalendarAddresses = today.failedCalendarAddresses,
+    )
+}
 
 private fun rethrowCancellation(error: Throwable) {
     if (error is kotlin.coroutines.cancellation.CancellationException) throw error

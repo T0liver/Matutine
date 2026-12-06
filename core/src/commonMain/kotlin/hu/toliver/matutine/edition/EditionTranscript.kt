@@ -58,9 +58,14 @@ object EditionTranscript {
                     }
                     else -> StoryRank.secondary
                 }
-                story.copy(rank = rank)
+                story.copy(
+                    rank = rank,
+                    sourceAddress = base.stories.getOrNull(index)?.sourceAddress.orEmpty(),
+                )
             },
-            events = parsed.events,
+            events = parsed.events.mapIndexed { index, event ->
+                event.copy(sourceAddress = base.events.getOrNull(index)?.sourceAddress.orEmpty())
+            },
             tasks = parsed.tasks,
         )
     }

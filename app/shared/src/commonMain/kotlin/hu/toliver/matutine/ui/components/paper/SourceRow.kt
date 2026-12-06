@@ -35,9 +35,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import hu.toliver.matutine.edition.CALENDAR_LINK_DIDNT_OPEN
 import hu.toliver.matutine.edition.Edition
 import hu.toliver.matutine.edition.FEED_DIDNT_LOAD
 import hu.toliver.matutine.edition.SourceEntry
+import hu.toliver.matutine.edition.editionRecordsSourceAddresses
+import hu.toliver.matutine.edition.eventCountForSource
+import hu.toliver.matutine.edition.storyCountForSource
 import hu.toliver.matutine.edition.SourceWeight
 import hu.toliver.matutine.ui.components.BusySpinner
 import hu.toliver.matutine.ui.components.RowBleed
@@ -141,13 +145,24 @@ internal fun calendarEventsTodayLabel(count: Int): String = when (count) {
 
 internal fun countStoriesForFeed(edition: Edition?, entry: SourceEntry): Int {
     if (edition == null || edition.isSample) return 0
-    val label = sourceDisplayName(entry)
-    val host = sourceHost(entry.address)
-    return edition.stories.count { story ->
-        story.sourceName.equals(label, ignoreCase = true) ||
-            (host.isNotEmpty() && story.sourceName.equals(host, ignoreCase = true)) ||
-            (host.isNotEmpty() && sourceHost(story.sourceUrl).equals(host, ignoreCase = true))
+    if (editionRecordsSourceAddresses(edition)) {
+        return storyCountForSource(edition, entry.address)
     }
+    return legacyStoryCount(edition, entry)
+}
+
+internal fun countEventsForCalendar(edition: Edition?, entry: SourceEntry): Int {
+    if (edition == null) return 0
+    if (editionRecordsSourceAddresses(edition)) {
+        return eventCountForSource(edition, entry.address)
+    }
+    return edition.events.size
+}
+
+internal fun calendarFailureText(edition: Edition?, entry: SourceEntry): String? {
+    if (edition == null || !editionRecordsSourceAddresses(edition)) return null
+    if (!entry.on || entry.address.isBlank()) return null
+    return if (entry.address in edition.failedCalendarAddresses) CALENDAR_LINK_DIDNT_OPEN else null
 }
 
 internal fun feedFailureNotesByIndex(
@@ -155,13 +170,23 @@ internal fun feedFailureNotesByIndex(
     edition: Edition?,
 ): Map<Int, String> {
     if (edition == null) return emptyMap()
+    if (editionRecordsSourceAddresses(edition)) {
+        val failures = linkedMapOf<Int, String>()
+        entries.forEachIndexed { index, entry ->
+            if (!entry.on || entry.address.isBlank()) return@forEachIndexed
+            if (entry.address in edition.failedFeedAddresses) {
+                failures[index] = FEED_DIDNT_LOAD
+            }
+        }
+        return failures
+    }
     val notes = edition.sourceNotes.filter { it == FEED_DIDNT_LOAD }.toMutableList()
     if (notes.isEmpty()) return emptyMap()
     val failures = linkedMapOf<Int, String>()
     entries.forEachIndexed { index, entry ->
         if (!entry.on || entry.address.isBlank()) return@forEachIndexed
         if (notes.isEmpty()) return@forEachIndexed
-        if (countStoriesForFeed(edition, entry) == 0) {
+        if (legacyStoryCount(edition, entry) == 0) {
             failures[index] = notes.removeAt(0)
         }
     }
@@ -174,6 +199,20 @@ internal fun feedFailureNotesByIndex(
         }
     }
     return failures
+}
+
+/**
+ * Papers saved before addresses were recorded match a story by the row's name or host.
+ * Two feeds on one host share that guess. The next generate replaces it with the address.
+ */
+private fun legacyStoryCount(edition: Edition, entry: SourceEntry): Int {
+    val label = sourceDisplayName(entry)
+    val host = sourceHost(entry.address)
+    return edition.stories.count { story ->
+        story.sourceName.equals(label, ignoreCase = true) ||
+            (host.isNotEmpty() && story.sourceName.equals(host, ignoreCase = true)) ||
+            (host.isNotEmpty() && sourceHost(story.sourceUrl).equals(host, ignoreCase = true))
+    }
 }
 
 @Composable

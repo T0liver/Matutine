@@ -823,9 +823,9 @@ class LocalEditionRepositoryTest {
 
         assertEquals(
             listOf(
-                EditionEvent("Planning", "9:30"),
-                EditionEvent("Lunch", "12:30"),
-                EditionEvent("Solo", "15:00"),
+                EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Lunch", "12:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Solo", "15:00", sourceAddress = "https://example.com/cal.ics"),
             ),
             edition.events,
         )
@@ -862,7 +862,10 @@ class LocalEditionRepositoryTest {
 
         val edition = repo.generateToday().getOrThrow()
 
-        assertEquals(listOf(EditionEvent("Planning", "9:30")), edition.events)
+        assertEquals(
+            listOf(EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics")),
+            edition.events,
+        )
     }
 
     @Test
@@ -994,10 +997,10 @@ class LocalEditionRepositoryTest {
         val edition = repo.generateToday().getOrThrow()
         assertEquals(
             listOf(
-                EditionEvent("Planning", "9:30"),
-                EditionEvent("Lunch", "12:30"),
-                EditionEvent("Solo", "15:00"),
-                EditionEvent("CalDAV review", "16:00"),
+                EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/first.ics"),
+                EditionEvent("Lunch", "12:30", sourceAddress = "https://example.com/first.ics"),
+                EditionEvent("Solo", "15:00", sourceAddress = "https://example.com/first.ics"),
+                EditionEvent("CalDAV review", "16:00", sourceAddress = "https://example.com/second.ics"),
             ),
             edition.events,
         )
@@ -1336,9 +1339,9 @@ class LocalEditionRepositoryTest {
         assertEquals(
             listOf(
                 EditionEvent("Device standup", "8:00"),
-                EditionEvent("Planning", "9:30"),
-                EditionEvent("Lunch", "12:30"),
-                EditionEvent("Solo", "15:00"),
+                EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Lunch", "12:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Solo", "15:00", sourceAddress = "https://example.com/cal.ics"),
                 EditionEvent("CalDAV review", "16:00"),
             ),
             edition.events,
@@ -1372,7 +1375,10 @@ class LocalEditionRepositoryTest {
 
         val edition = repo.generateToday().getOrThrow()
 
-        assertEquals(listOf(EditionEvent("Planning", "9:30")), edition.events)
+        assertEquals(
+            listOf(EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics")),
+            edition.events,
+        )
     }
 
     @Test
@@ -1396,9 +1402,9 @@ class LocalEditionRepositoryTest {
 
         assertEquals(
             listOf(
-                EditionEvent("Planning", "9:30"),
-                EditionEvent("Lunch", "12:30"),
-                EditionEvent("Solo", "15:00"),
+                EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Lunch", "12:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Solo", "15:00", sourceAddress = "https://example.com/cal.ics"),
             ),
             edition.events,
         )
@@ -2201,9 +2207,9 @@ class LocalEditionRepositoryTest {
         assertTrue(edition.sourceNotes.isEmpty())
         assertEquals(
             listOf(
-                EditionEvent("Planning", "9:30"),
-                EditionEvent("Lunch", "12:30"),
-                EditionEvent("Solo", "15:00"),
+                EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Lunch", "12:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Solo", "15:00", sourceAddress = "https://example.com/cal.ics"),
             ),
             edition.events,
         )
@@ -2237,8 +2243,8 @@ class LocalEditionRepositoryTest {
 
         assertEquals(
             listOf(
-                EditionEvent("Eight", "8:00"),
-                EditionEvent("Nine", "9:00"),
+                EditionEvent("Eight", "8:00", sourceAddress = "https://example.com/busy.ics"),
+                EditionEvent("Nine", "9:00", sourceAddress = "https://example.com/busy.ics"),
             ),
             edition.events,
         )
@@ -2277,11 +2283,11 @@ class LocalEditionRepositoryTest {
 
         assertEquals(
             listOf(
-                EditionEvent("Eight", "8:00"),
-                EditionEvent("Nine", "9:00"),
-                EditionEvent("Planning", "9:30"),
-                EditionEvent("Lunch", "12:30"),
-                EditionEvent("Solo", "15:00"),
+                EditionEvent("Eight", "8:00", sourceAddress = "https://example.com/busy.ics"),
+                EditionEvent("Nine", "9:00", sourceAddress = "https://example.com/busy.ics"),
+                EditionEvent("Planning", "9:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Lunch", "12:30", sourceAddress = "https://example.com/cal.ics"),
+                EditionEvent("Solo", "15:00", sourceAddress = "https://example.com/cal.ics"),
             ),
             edition.events,
         )
