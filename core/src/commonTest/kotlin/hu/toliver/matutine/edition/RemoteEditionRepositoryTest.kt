@@ -236,6 +236,56 @@ class RemoteEditionRepositoryTest {
     }
 
     @Test
+    fun badJsonOnCurrentLoadShowsStoredCopyWhenOneExists() = runTest {
+        val stored = serverEdition.copy(briefing = "On the device.")
+        val transport = ScriptedTransport { _, _ -> RemoteHttpResult(200, "not-json") }
+        val repo = repository(MemoryStore(morning = stored), LocalFake(), transport)
+
+        val loaded = repo.loadCurrentMorningEdition().getOrThrow()
+
+        assertEquals(stored, loaded)
+        assertEquals(SERVER_COPY_ON_DEVICE, repo.consumeLoadNotice())
+    }
+
+    @Test
+    fun badJsonOnCurrentLoadFailsWhenNothingIsStored() = runTest {
+        val transport = ScriptedTransport { _, _ -> RemoteHttpResult(200, "not-json") }
+        val repo = repository(MemoryStore(), LocalFake(), transport)
+
+        val loaded = repo.loadCurrentMorningEdition()
+
+        assertEquals(SERVER_COPY_ON_DEVICE, loaded.exceptionOrNull()?.message)
+        assertEquals(SERVER_COPY_ON_DEVICE, repo.consumeLoadNotice())
+    }
+
+    @Test
+    fun badJsonOnGenerateNewExtraAndWriteDoesNotThrowOrFallBackLocally() = runTest {
+        val local = LocalFake()
+        val transport = ScriptedTransport { method, path ->
+            when {
+                method == "POST" && path == "/editions/morning/regenerate" -> RemoteHttpResult(200, "not-json")
+                method == "POST" && path == "/editions" -> RemoteHttpResult(200, "not-json")
+                method == "PUT" && path == "/editions/by-id" -> RemoteHttpResult(200, "not-json")
+                method == "GET" && path == "/editions" -> RemoteHttpResult(200, "not-json")
+                else -> error("$method $path")
+            }
+        }
+        val repo = repository(MemoryStore(), local, transport, writesEditions = true)
+
+        val regenerated = repo.generateToday()
+        val created = repo.newEditionNow()
+        val written = repo.updateMorningEdition(serverEdition)
+        val extras = repo.loadSameDayExtras()
+
+        assertEquals("not-json", regenerated.exceptionOrNull()?.message)
+        assertEquals("not-json", created.exceptionOrNull()?.message)
+        assertEquals("not-json", written.exceptionOrNull()?.message)
+        assertEquals(emptyList(), extras)
+        assertEquals(0, local.generateCalls)
+        assertEquals(0, local.extraCalls)
+    }
+
+    @Test
     fun remoteTopicsAndDayLinesStayApartAndRoundTripEmptyDayLinesLocally() = runTest {
         val settingsStore = MemoryStore()
         val localRepo = LocalEditionRepository(settingsStore, today = { day })

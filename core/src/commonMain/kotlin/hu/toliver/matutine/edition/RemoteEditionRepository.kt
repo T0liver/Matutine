@@ -39,9 +39,11 @@ class RemoteEditionRepository(
         val http = response.getOrThrow()
         return when (http.status) {
             200 -> {
-                showingStoredCopy = false
-                pendingNotice = null
-                Result.success(decodeEdition(http.body))
+                decodeEditionResult(http.body)?.let { edition ->
+                    showingStoredCopy = false
+                    pendingNotice = null
+                    Result.success(edition)
+                } ?: storedCopy(SERVER_COPY_ON_DEVICE)
             }
             401 -> storedCopy(TOKEN_DOES_NOT_MATCH)
             404 -> {
@@ -122,10 +124,10 @@ class RemoteEditionRepository(
         if (response.isFailure) return local.generateToday()
         val http = response.getOrThrow()
         return when (http.status) {
-            200 -> {
+            200 -> decodeEditionResult(http.body)?.let { edition ->
                 showingStoredCopy = false
-                Result.success(decodeEdition(http.body))
-            }
+                Result.success(edition)
+            } ?: Result.failure(IllegalStateException(http.body.ifBlank { FEED_DIDNT_LOAD }))
             401 -> Result.failure(IllegalStateException(TOKEN_DOES_NOT_MATCH))
             else -> Result.failure(IllegalStateException(http.body.ifBlank { FEED_DIDNT_LOAD }))
         }
@@ -136,7 +138,8 @@ class RemoteEditionRepository(
         if (response.isFailure) return Result.failure(IllegalStateException(SERVER_COPY_ON_DEVICE))
         val http = response.getOrThrow()
         return when (http.status) {
-            200 -> Result.success(decodeEdition(http.body))
+            200 -> decodeEditionResult(http.body)?.let { Result.success(it) }
+                ?: Result.failure(IllegalStateException(http.body.ifBlank { FEED_DIDNT_LOAD }))
             401 -> Result.failure(IllegalStateException(TOKEN_DOES_NOT_MATCH))
             else -> Result.failure(IllegalStateException(http.body.ifBlank { FEED_DIDNT_LOAD }))
         }
@@ -147,7 +150,8 @@ class RemoteEditionRepository(
         val response = call("GET", "/editions")
         val http = response.getOrNull() ?: return emptyList()
         if (http.status != 200) return emptyList()
-        return decodeEditionList(http.body).filter { edition ->
+        val editions = decodeEditionListResult(http.body) ?: return emptyList()
+        return editions.filter { edition ->
             edition.role == EditionRole.extra && edition.dayKey == today().toDayKey()
         }
     }
@@ -162,13 +166,20 @@ class RemoteEditionRepository(
         if (response.isFailure) return Result.failure(IllegalStateException(EditionTranscript.SAVE_FAILED))
         val http = response.getOrThrow()
         return when (http.status) {
-            200 -> Result.success(decodeEdition(http.body))
+            200 -> decodeEditionResult(http.body)?.let { Result.success(it) }
+                ?: Result.failure(IllegalStateException(http.body.ifBlank { EditionTranscript.SAVE_FAILED }))
             401 -> Result.failure(IllegalStateException(TOKEN_DOES_NOT_MATCH))
             else -> Result.failure(
                 IllegalStateException(http.body.ifBlank { EditionTranscript.SAVE_FAILED }),
             )
         }
     }
+
+    private fun decodeEditionResult(body: String): Edition? =
+        runCatching { decodeEdition(body) }.getOrNull()
+
+    private fun decodeEditionListResult(body: String): List<Edition>? =
+        runCatching { decodeEditionList(body) }.getOrNull()
 
     private fun refusedEdit(): Result<Edition> =
         Result.failure(IllegalStateException("Android does not edit a server edition"))
