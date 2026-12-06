@@ -286,6 +286,49 @@ class LocalEditionRepository(
     }
 
     /**
+     * Re-fetches and parses one feed address without removing it from the stored list first.
+     * On failure the source list on disk is left unchanged. On success [entry] metadata is kept
+     * and the full [entries] list is written when it differs from what is stored.
+     */
+    override suspend fun retryFeedEntry(entry: SourceEntry, entries: List<SourceEntry>): Result<Unit> = runCatching {
+        val trimmed = entry.copy(address = entry.address.trim(), name = entry.name.trim())
+        if (trimmed.address.isEmpty()) error(FEED_DIDNT_LOAD)
+        val document = readDocument(trimmed.address)
+        try {
+            parseFeedDocument(document)
+        } catch (error: Throwable) {
+            rethrowCancellation(error)
+            error(FEED_DIDNT_LOAD)
+        }
+        val trimmedList = entries
+            .map {
+                if (it.address.trim() == trimmed.address) {
+                    trimmed
+                } else {
+                    it.copy(address = it.address.trim(), name = it.name.trim())
+                }
+            }
+            .filter { it.address.isNotEmpty() }
+        val addresses = trimmedList.map { it.address }
+        val aligned = alignSourceEntries(trimmedList, addresses)
+        val current = store.readSourceList()
+        if (current != null && current.feeds == addresses && current.resolvedFeedEntries() == aligned) {
+            return@runCatching
+        }
+        val base = current ?: SourceList()
+        val next = base.copy(
+            feeds = addresses,
+            feedEntries = aligned,
+        )
+        store.writeSourceList(
+            next.copy(
+                id = next.id.ifBlank { "sources" },
+                revision = next.revision + 1,
+            ),
+        )
+    }
+
+    /**
      * Replaces calendar entries and their addresses without touching feeds or CalDAV.
      * URLs already stored are not fetched again; new addresses are validated like [saveCalendarUrls].
      */
@@ -669,6 +712,8 @@ interface EditionRepository {
     suspend fun saveFeedUrls(urls: List<String>): Result<Unit>
     suspend fun saveFeedEntries(entries: List<SourceEntry>): Result<Unit> =
         saveFeedUrls(entries.map { it.address.trim() }.filter { it.isNotEmpty() })
+    suspend fun retryFeedEntry(entry: SourceEntry, entries: List<SourceEntry>): Result<Unit> =
+        saveFeedEntries(entries)
     fun savedCalendarUrls(): List<String>
     suspend fun saveCalendarUrl(url: String): Result<Unit>
     suspend fun saveCalendarUrls(urls: List<String>): Result<Unit>

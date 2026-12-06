@@ -259,21 +259,15 @@ class EditionViewModel(
 
     fun retryFeed(index: Int) {
         val entry = feedEntries.getOrNull(index) ?: return
-        val without = feedEntries.filterIndexed { i, _ -> i != index }
         if (addingFeed) return
         addingFeed = true
         feedFieldError = null
         val versionAtStart = feedMutationVersion
+        val snapshot = feedEntries
         scope.launch {
-            val cleared = repository.saveFeedUrls(without.map { it.address })
-            if (cleared.isFailure) {
-                addingFeed = false
-                feedFieldError = FEED_DIDNT_LOAD
-                return@launch
-            }
-            val restored = repository.saveFeedUrls((without + entry).map { it.address })
+            val result = repository.retryFeedEntry(entry, snapshot)
             addingFeed = false
-            restored
+            result
                 .onSuccess {
                     if (feedMutationVersion == versionAtStart) {
                         feedMutationVersion += 1
@@ -284,6 +278,10 @@ class EditionViewModel(
                     }
                 }
                 .onFailure {
+                    if (feedMutationVersion == versionAtStart) {
+                        feedEntries = runCatching { repository.savedFeedEntries() }.getOrDefault(feedEntries)
+                        syncFeedFromEntries()
+                    }
                     feedFieldError = FEED_DIDNT_LOAD
                 }
         }

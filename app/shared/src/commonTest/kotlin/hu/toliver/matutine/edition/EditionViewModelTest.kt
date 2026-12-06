@@ -474,6 +474,63 @@ class EditionViewModelTest {
     }
 
     @Test
+    fun retryFeedKeepsCustomNameWeightAndOnAcrossRemoveAndRestore() {
+        val repository = RecordingEditionRepository(edition)
+        val viewModel = EditionViewModel(repository, CoroutineScope(Dispatchers.Unconfined))
+        val address = "https://feeds.example/desk.rss"
+
+        viewModel.addFeed(address)
+        viewModel.updateFeedName(0, "City desk")
+        viewModel.updateFeedWeight(0, SourceWeight.Less)
+        viewModel.updateFeedOn(0, false)
+
+        val before = viewModel.feedEntries.single()
+        assertEquals("City desk", before.name)
+        assertEquals(SourceWeight.Less, before.weight)
+        assertFalse(before.on)
+
+        viewModel.retryFeed(0)
+
+        val after = viewModel.feedEntries.single()
+        assertEquals(address, after.address)
+        assertEquals("City desk", after.name)
+        assertEquals(SourceWeight.Less, after.weight)
+        assertFalse(after.on)
+        assertNull(viewModel.feedFieldError)
+        assertEquals(after, repository.savedFeedEntries().single())
+    }
+
+    @Test
+    fun retryFeedKeepsCustomFieldsWhenReFetchFails() {
+        val repository = RecordingEditionRepository(edition)
+        val viewModel = EditionViewModel(repository, CoroutineScope(Dispatchers.Unconfined))
+        val address = "https://feeds.example/wire.atom"
+
+        viewModel.addFeed(address)
+        viewModel.updateFeedName(0, "Wire room")
+        viewModel.updateFeedWeight(0, SourceWeight.Less)
+        viewModel.updateFeedOn(0, false)
+
+        val savedBefore = repository.savedFeedEntries().single()
+        assertEquals("Wire room", savedBefore.name)
+        assertEquals(SourceWeight.Less, savedBefore.weight)
+        assertFalse(savedBefore.on)
+
+        repository.failRetryFeedReFetch = true
+        viewModel.retryFeed(0)
+
+        val expected = SourceEntry(
+            address = address,
+            name = "Wire room",
+            weight = SourceWeight.Less,
+            on = false,
+        )
+        assertEquals(expected, viewModel.feedEntries.single())
+        assertEquals(expected, repository.savedFeedEntries().single())
+        assertEquals(FEED_DIDNT_LOAD, viewModel.feedFieldError)
+    }
+
+    @Test
     fun generateAndNewEditionNowResetTypewriterBaselineAndClearNewSourceMarkers() {
         val regenerated = edition.copy(revision = 3, briefing = "Regenerated morning.")
         val repository = object : RecordingEditionRepository(edition) {
@@ -534,7 +591,9 @@ class EditionViewModelTest {
         var storedMorning: Edition = morning
         var storedExtras: MutableList<Edition> = extras.toMutableList()
         private val storedFeeds = mutableListOf<String>()
+        private val storedFeedEntries = mutableListOf<SourceEntry>()
         private val storedCalendars = mutableListOf<String>()
+        var failRetryFeedReFetch = false
         var morningUpdateCalls: Int = 0
         var extraUpdateCalls: Int = 0
         var failSaves: Boolean = false
@@ -557,9 +616,33 @@ class EditionViewModelTest {
             return Result.success(Unit)
         }
 
+        override fun savedFeedEntries(): List<SourceEntry> =
+            alignSourceEntries(storedFeedEntries.toList(), storedFeeds.toList())
+
+        override suspend fun retryFeedEntry(entry: SourceEntry, entries: List<SourceEntry>): Result<Unit> {
+            if (failRetryFeedReFetch) {
+                return Result.failure(IllegalStateException(FEED_DIDNT_LOAD))
+            }
+            return saveFeedEntries(entries)
+        }
+
+        override suspend fun saveFeedEntries(entries: List<SourceEntry>): Result<Unit> {
+            val trimmed = entries
+                .map { it.copy(address = it.address.trim(), name = it.name.trim()) }
+                .filter { it.address.isNotEmpty() }
+            storedFeeds.clear()
+            storedFeeds += trimmed.map { it.address }
+            storedFeedEntries.clear()
+            storedFeedEntries += alignSourceEntries(trimmed, storedFeeds)
+            return Result.success(Unit)
+        }
+
         override suspend fun saveFeedUrls(urls: List<String>): Result<Unit> {
             storedFeeds.clear()
             storedFeeds += urls.map { it.trim() }.filter { it.isNotEmpty() }
+            val aligned = alignSourceEntries(storedFeedEntries.toList(), storedFeeds)
+            storedFeedEntries.clear()
+            storedFeedEntries += aligned
             return Result.success(Unit)
         }
 
