@@ -501,7 +501,7 @@ class LocalEditionRepository(
         val calDav = readCalDavOccurrences()
         val events = editionEventsFrom(
             sources = listOf(
-                readIcsOccurrences(list),
+                readIcsOccurrences(list, date, timeZone),
                 store.readCalendarSnapshot()?.occurrences.orEmpty(),
                 calDav.occurrences,
             ),
@@ -546,7 +546,7 @@ class LocalEditionRepository(
         val calDav = readCalDavOccurrences()
         val events = editionEventsFrom(
             sources = listOf(
-                readIcsOccurrences(list),
+                readIcsOccurrences(list, date, timeZone),
                 store.readCalendarSnapshot()?.occurrences.orEmpty(),
                 calDav.occurrences,
             ),
@@ -642,17 +642,41 @@ class LocalEditionRepository(
         }
     }
 
-    private suspend fun readIcsOccurrences(list: SourceList): List<CalendarOccurrence> =
-        list.calendars
-            .filter { it.isNotBlank() && !calendarUrlSendsPassword(it) }
-            .flatMap { url ->
-                try {
-                    parseIcsOccurrences(readDocument(url), timeZone)
-                } catch (error: Throwable) {
-                    rethrowCancellation(error)
-                    emptyList()
-                }
+    private suspend fun readIcsOccurrences(
+        list: SourceList,
+        day: LocalDate,
+        zone: TimeZone,
+    ): List<CalendarOccurrence> {
+        val kept = ArrayList<CalendarOccurrence>()
+        for (entry in list.resolvedCalendarEntries()) {
+            if (!entry.on || entry.address.isBlank() || calendarUrlSendsPassword(entry.address)) continue
+            val occurrences = try {
+                parseIcsOccurrences(readDocument(entry.address), zone)
+            } catch (error: Throwable) {
+                rethrowCancellation(error)
+                emptyList()
             }
+            kept += capCalendarOccurrencesForDay(occurrences, day, zone, entry.weight)
+        }
+        return kept
+    }
+
+    /**
+     * Keeps at most the weight cap for one ICS calendar on [day].
+     * Earliest start, then trimmed title. Topic rank does not apply.
+     */
+    private fun capCalendarOccurrencesForDay(
+        occurrences: List<CalendarOccurrence>,
+        day: LocalDate,
+        zone: TimeZone,
+        weight: SourceWeight,
+    ): List<CalendarOccurrence> {
+        val cap = weight.storyCap()
+        val onDay = occurrences
+            .filter { it.startsOn(day, zone) }
+            .sortedWith(compareBy({ it.startEpochSecond }, { it.title.trim() }))
+        return if (onDay.size <= cap) onDay else onDay.take(cap)
+    }
 
     private data class ActiveFeeds(
         val parsed: List<Result<List<FeedItem>>>,

@@ -2162,6 +2162,166 @@ class LocalEditionRepositoryTest {
     }
 
     @Test
+    fun generate_pausedCalendar_isNotFetchedAndAddsNoNote() = runTest {
+        val reads = mutableListOf<String>()
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf("https://example.com/rss.xml"),
+                calendars = listOf(
+                    "https://example.com/paused.ics",
+                    "https://example.com/cal.ics",
+                ),
+                calendarEntries = listOf(
+                    SourceEntry("https://example.com/paused.ics", weight = SourceWeight.More, on = false),
+                    SourceEntry("https://example.com/cal.ics"),
+                ),
+            ),
+        )
+        val documents = mapOf(
+            "https://example.com/rss.xml" to PERSONAL_RSS,
+            "https://example.com/cal.ics" to TODAY_ICS,
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            timeZone = TimeZone.UTC,
+            readFeed = { url ->
+                reads += url
+                if (url.contains("paused")) error("paused calendar was read")
+                documents.getValue(url)
+            },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(
+            listOf("https://example.com/rss.xml", "https://example.com/cal.ics"),
+            reads,
+        )
+        assertTrue(edition.sourceNotes.isEmpty())
+        assertEquals(
+            listOf(
+                EditionEvent("Planning", "9:30"),
+                EditionEvent("Lunch", "12:30"),
+                EditionEvent("Solo", "15:00"),
+            ),
+            edition.events,
+        )
+    }
+
+    @Test
+    fun generate_lessWeight_capsCalendarEventsByStartTime() = runTest {
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf("https://example.com/rss.xml"),
+                calendars = listOf("https://example.com/busy.ics"),
+                calendarEntries = listOf(
+                    SourceEntry("https://example.com/busy.ics", weight = SourceWeight.Less),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            timeZone = TimeZone.UTC,
+            readFeed = { url ->
+                when (url) {
+                    "https://example.com/rss.xml" -> PERSONAL_RSS
+                    "https://example.com/busy.ics" -> BUSY_ICS
+                    else -> error("unexpected $url")
+                }
+            },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(
+            listOf(
+                EditionEvent("Eight", "8:00"),
+                EditionEvent("Nine", "9:00"),
+            ),
+            edition.events,
+        )
+    }
+
+    @Test
+    fun generate_lessCalendarCap_doesNotCapAnotherCalendar() = runTest {
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf("https://example.com/rss.xml"),
+                calendars = listOf(
+                    "https://example.com/busy.ics",
+                    "https://example.com/cal.ics",
+                ),
+                calendarEntries = listOf(
+                    SourceEntry("https://example.com/busy.ics", weight = SourceWeight.Less),
+                    SourceEntry("https://example.com/cal.ics", weight = SourceWeight.Normal),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            timeZone = TimeZone.UTC,
+            readFeed = { url ->
+                when (url) {
+                    "https://example.com/rss.xml" -> PERSONAL_RSS
+                    "https://example.com/busy.ics" -> BUSY_ICS
+                    "https://example.com/cal.ics" -> TODAY_ICS
+                    else -> error("unexpected $url")
+                }
+            },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(
+            listOf(
+                EditionEvent("Eight", "8:00"),
+                EditionEvent("Nine", "9:00"),
+                EditionEvent("Planning", "9:30"),
+                EditionEvent("Lunch", "12:30"),
+                EditionEvent("Solo", "15:00"),
+            ),
+            edition.events,
+        )
+    }
+
+    @Test
+    fun generate_onlyPausedCalendars_stillSavesTheMorningEdition() = runTest {
+        var calendarReads = 0
+        val store = FakeStore(
+            sourceList = SourceList(
+                feeds = listOf("https://example.com/rss.xml"),
+                calendars = listOf("https://example.com/paused.ics"),
+                calendarEntries = listOf(
+                    SourceEntry("https://example.com/paused.ics", on = false),
+                ),
+            ),
+        )
+        val repo = LocalEditionRepository(
+            store,
+            today = { sampleDay },
+            readFeed = { url ->
+                if (url.endsWith(".ics")) {
+                    calendarReads += 1
+                    TODAY_ICS
+                } else {
+                    PERSONAL_RSS
+                }
+            },
+        )
+
+        val edition = repo.generateToday().getOrThrow()
+
+        assertEquals(0, calendarReads)
+        assertTrue(edition.sourceNotes.isEmpty())
+        assertTrue(edition.events.isEmpty())
+        assertEquals(listOf("Markets open higher", "Port reopens"), edition.stories.map { it.headline })
+        assertEquals(edition, store.saved)
+    }
+
+    @Test
     fun generate_lessWeight_capsABusyFeedAndStillRanksByTopic() = runTest {
         val store = FakeStore(
             settings = ReaderSettings(topics = listOf("rust")),
@@ -2224,6 +2384,31 @@ private class SourceProbe {
 
 private fun utc(hour: Int, minute: Int): Long =
     LocalDateTime(2026, 11, 7, hour, minute, 0).toInstant(TimeZone.UTC).epochSeconds
+
+private const val BUSY_ICS = """
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Eight
+DTSTART:20261107T080000Z
+DTEND:20261107T081500Z
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Nine
+DTSTART:20261107T090000Z
+DTEND:20261107T091500Z
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Ten
+DTSTART:20261107T100000Z
+DTEND:20261107T101500Z
+END:VEVENT
+BEGIN:VEVENT
+SUMMARY:Eleven
+DTSTART:20261107T110000Z
+DTEND:20261107T111500Z
+END:VEVENT
+END:VCALENDAR
+"""
 
 private const val TODAY_ICS = """
 BEGIN:VCALENDAR
