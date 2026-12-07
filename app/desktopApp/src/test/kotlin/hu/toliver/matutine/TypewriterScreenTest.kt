@@ -399,7 +399,7 @@ class TypewriterScreenTest {
                 scene.sendKeyEvent(ev)
                 advanceFrames(steps = 1, stepMs = 10L)
             }
-            assertTrue(draft.contains("XBriefing"), "Expected 'X' inserted at start of Briefing, got: ${draft.take(80)}")
+            assertTrue(draft.contains("XWelcome"), "Expected 'X' inserted at start of Welcome, got: ${draft.take(80)}")
 
             // Apply the exact same initial caret movement + edit events to a plain unstyled BasicTextField.
             var plainDraft by mutableStateOf(initialText)
@@ -709,7 +709,7 @@ class TypewriterScreenTest {
 
     @Test
     fun ctrlZAndCtrlShiftZUndoAndRedoTypingMovesAndDiscardsAcross200StepsAndAutoSave() {
-        val initialText = EditionTranscript.render(testEdition)
+        val initialText = EditionTranscript.render(testEdition.copy(isSample = false))
         val ranks = testEdition.stories.map { it.rank }
         var draft by mutableStateOf(initialText)
         val savedPayloads = mutableListOf<String>()
@@ -788,8 +788,8 @@ class TypewriterScreenTest {
             }
             advanceFrames(steps = 10, stepMs = 16L)
 
-            // 1. Move caret down 8 visual lines (past 2-line wrapped briefing + blank line) into Lead story headline.
-            repeat(8) {
+            // 1. Move caret down 7 visual lines (past 2-line wrapped briefing + blank line) into Lead story headline.
+            repeat(7) {
                 scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
                 scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp))
                 advanceFrames(steps = 1, stepMs = 5L)
@@ -876,7 +876,7 @@ class TypewriterScreenTest {
                 scene.sendKeyEvent(KeyEvent(Key.DirectionUp, KeyEventType.KeyUp))
                 advanceFrames(steps = 1, stepMs = 2L)
             }
-            repeat(8) {
+            repeat(7) {
                 scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyDown))
                 scene.sendKeyEvent(KeyEvent(Key.DirectionDown, KeyEventType.KeyUp))
                 advanceFrames(steps = 1, stepMs = 5L)

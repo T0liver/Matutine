@@ -386,4 +386,101 @@ class EditionTranscriptTest {
         assertTrue(regenerated.events.contains(EditionEvent("Dentist", "14:00")))
         assertEquals(1, regenerated.stories.count { it.rank == StoryRank.lead })
     }
+
+    @Test
+    fun sampleTranscriptPlacesWelcomeAfterSampleStampAndBeforeBriefing() {
+        val text = EditionTranscript.render(edition)
+        val expectedWelcome = listOf(
+            EditionTranscript.WELCOME,
+            "",
+            EditionTranscript.WELCOME_OPENING,
+            "",
+            EditionTranscript.WELCOME_EXAMPLES,
+            "",
+            EditionTranscript.WELCOME_WHAT_TO_DO,
+            "",
+            EditionTranscript.WELCOME_ADD_FEED_STEP,
+            "",
+            EditionTranscript.WELCOME_GENERATE_STEP,
+            "",
+            EditionTranscript.WELCOME_ERROR_STEP,
+            "",
+            EditionTranscript.WELCOME_WORTH_KNOWING,
+            "",
+            EditionTranscript.WELCOME_WORTH_KNOWING_BODY,
+        ).joinToString("\n")
+
+        val stampIdx = text.indexOf(EditionTranscript.SAMPLE)
+        val welcomeIdx = text.indexOf(expectedWelcome)
+        val briefingIdx = text.indexOf("\n${EditionTranscript.BRIEFING}\n")
+
+        assertTrue(stampIdx >= 0, "Expected SAMPLE EDITION in sample transcript")
+        assertTrue(welcomeIdx > stampIdx, "Expected canonical Welcome block after SAMPLE EDITION")
+        assertTrue(briefingIdx > welcomeIdx, "Expected Welcome block before Briefing")
+    }
+
+    @Test
+    fun editingOrDeletingWelcomeBlockInSampleTranscriptRestoresCanonicalCopyAndKeepsSample() {
+        val canonical = EditionTranscript.render(edition)
+
+        // 1. Editing text inside the Welcome block does not clear isSample or change briefing/stories.
+        val editedBody = canonical.replace(
+            "A calendar is optional.",
+            "Edited welcome text.",
+        )
+        val afterBodyEdit = EditionTranscript.apply(edition, editedBody)
+        assertTrue(afterBodyEdit.isSample)
+        assertEquals(edition.briefing, afterBodyEdit.briefing)
+        assertEquals(edition.stories, afterBodyEdit.stories)
+        assertEquals(canonical, EditionTranscript.render(afterBodyEdit))
+
+        // 2. Editing or removing the Welcome heading line itself still ignores the block before Briefing.
+        val editedHeading = canonical.replace("\n${EditionTranscript.WELCOME}\n", "\nHello\n")
+        val afterHeadingEdit = EditionTranscript.apply(edition, editedHeading)
+        assertTrue(afterHeadingEdit.isSample)
+        assertEquals(edition.briefing, afterHeadingEdit.briefing)
+        assertEquals(edition.stories, afterHeadingEdit.stories)
+        assertEquals(canonical, EditionTranscript.render(afterHeadingEdit))
+
+        // 3. Deleting the entire Welcome block keeps isSample, keeps briefing/stories, and restores canonical Welcome.
+        val deletedWelcome = canonical.substringBefore("\n${EditionTranscript.WELCOME}\n") +
+            "\n\n" +
+            canonical.substringAfter("\n${EditionTranscript.BRIEFING}\n")
+                .let { "${EditionTranscript.BRIEFING}\n$it" }
+        val afterDelete = EditionTranscript.apply(edition, deletedWelcome)
+        assertTrue(afterDelete.isSample)
+        assertEquals(edition.briefing, afterDelete.briefing)
+        assertEquals(edition.stories, afterDelete.stories)
+        assertEquals(canonical, EditionTranscript.render(afterDelete))
+    }
+
+    @Test
+    fun realEditionTranscriptOmitsWelcomeAndApplyIgnoresPastedWelcome() {
+        val realText = EditionTranscript.render(fiveSlotEdition)
+
+        assertFalse(realText.contains(EditionTranscript.SAMPLE))
+        assertFalse(realText.contains(EditionTranscript.WELCOME))
+        assertFalse(realText.contains(EditionTranscript.WELCOME_OPENING))
+        assertFalse(realText.contains(EditionTranscript.WELCOME_WHAT_TO_DO))
+        assertFalse(realText.contains(EditionTranscript.WELCOME_WORTH_KNOWING))
+
+        val withPastedWelcome = realText.replace(
+            "\n${EditionTranscript.BRIEFING}\n",
+            "\n${EditionTranscript.WELCOME}\n\n${EditionTranscript.WELCOME_OPENING}\n\n${EditionTranscript.BRIEFING}\n",
+        )
+        val applied = EditionTranscript.apply(fiveSlotEdition, withPastedWelcome)
+        assertFalse(applied.isSample)
+        assertEquals(fiveSlotEdition.briefing, applied.briefing)
+        assertEquals(fiveSlotEdition.stories, applied.stories)
+        assertEquals(realText, EditionTranscript.render(applied))
+    }
+
+    @Test
+    fun sampleGeneratorDoesNotEmbedWelcomeIntoBriefingOrStories() {
+        val sample = SampleGenerator.forDay(LocalDate(2026, 12, 7))
+        assertTrue(sample.isSample)
+        assertFalse(sample.briefing.contains(EditionTranscript.WELCOME_OPENING))
+        assertFalse(sample.briefing.contains(EditionTranscript.WELCOME))
+        assertTrue(sample.stories.none { it.headline.contains(EditionTranscript.WELCOME) || it.deck.contains(EditionTranscript.WELCOME_OPENING) })
+    }
 }

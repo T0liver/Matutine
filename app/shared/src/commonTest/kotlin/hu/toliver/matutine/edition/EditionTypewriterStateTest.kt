@@ -123,6 +123,33 @@ class EditionTypewriterStateTest {
         assertEquals(edition.briefing, (viewModel.state as EditionUiState.Ready).edition.briefing)
     }
 
+    @Test
+    fun sampleTypewriterEditToWelcomeRestoresCanonicalWelcomeAndDoesNotLeakToRealEdition() {
+        val sampleEdition = edition.copy(id = "sample-2026-11-10", isSample = true)
+        val repository = TrackingEditionRepository(sampleEdition)
+        val viewModel = EditionViewModel(repository, CoroutineScope(Dispatchers.Unconfined))
+
+        val opening = viewModel.openTypewriter()
+        assertTrue(opening.contains(EditionTranscript.WELCOME))
+        assertTrue(opening.indexOf(EditionTranscript.SAMPLE) < opening.indexOf(EditionTranscript.WELCOME))
+        assertTrue(opening.indexOf(EditionTranscript.WELCOME) < opening.indexOf(EditionTranscript.BRIEFING))
+
+        val editedWelcome = opening.replace(
+            EditionTranscript.WELCOME_OPENING,
+            "Changed welcome sentence.",
+        )
+        viewModel.saveTypewriter(editedWelcome)
+
+        val afterSave = viewModel.state as EditionUiState.Ready
+        assertTrue(afterSave.edition.isSample)
+        assertEquals(sampleEdition.briefing, afterSave.edition.briefing)
+        assertEquals(opening, viewModel.openTypewriter())
+
+        val realTranscript = EditionTranscript.render(edition)
+        assertFalse(realTranscript.contains(EditionTranscript.WELCOME))
+        assertFalse(realTranscript.contains(EditionTranscript.WELCOME_OPENING))
+    }
+
     private fun rewritten(briefing: String): String =
         EditionTranscript.render(edition).replace(edition.briefing, briefing)
 

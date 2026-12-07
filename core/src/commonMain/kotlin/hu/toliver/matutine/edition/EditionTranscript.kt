@@ -1,6 +1,19 @@
 package hu.toliver.matutine.edition
 
 object EditionTranscript {
+    const val WELCOME = "Welcome to Matutine!"
+    const val WELCOME_OPENING = "This is a sample edition for Your welcome! Add an rss feed in the settings to make today's paper."
+    const val WELCOME_EXAMPLES =
+        "The stories, the events, and the briefing on this page are examples. They stay until a feed of Yours loads."
+    const val WELCOME_WHAT_TO_DO = "How to start?"
+    const val WELCOME_ADD_FEED_STEP = "Add one news feed of Your choice. Here is a collection of feeds: [RSSly.io](https://rssly.io/feeds)"
+    const val WELCOME_GENERATE_STEP =
+        "Then choose Generate today's edition. This sample disappears when Your feed loads, and will get replaced with Your amazing news!"
+    const val WELCOME_ERROR_STEP =
+        "If the page says \"That feed didn't load.\", the address was not an RSS or Atom document. Please review the entered feed address."
+    const val WELCOME_WORTH_KNOWING = "Worth knowing"
+    const val WELCOME_WORTH_KNOWING_BODY =
+        "A calendar is optional. Interests and a briefing key can wait. They change which story leads and how the briefing is written. They are not required for the first paper."
     const val BRIEFING = "Briefing"
     const val CALENDAR = "Calendar"
     const val TASKS = "Tasks"
@@ -8,7 +21,7 @@ object EditionTranscript {
     const val SAVED = "Saved."
     const val SAVE_FAILED = "Couldn't save. Your text is still here."
 
-    private val headers = setOf(BRIEFING, CALENDAR, TASKS)
+    private val headers = setOf(WELCOME, BRIEFING, CALENDAR, TASKS)
     private val taskMark = Regex("""^\[(x|X| )\] ?(.*)$""")
 
     fun render(edition: Edition): String = buildString {
@@ -16,6 +29,26 @@ object EditionTranscript {
         appendLine(edition.dateLine)
         if (edition.isSample) appendLine(SAMPLE)
         appendLine()
+        if (edition.isSample) {
+            appendLine(WELCOME)
+            appendLine()
+            appendLine(WELCOME_OPENING)
+            appendLine()
+            appendLine(WELCOME_EXAMPLES)
+            appendLine()
+            appendLine(WELCOME_WHAT_TO_DO)
+            appendLine()
+            appendLine(WELCOME_ADD_FEED_STEP)
+            appendLine()
+            appendLine(WELCOME_GENERATE_STEP)
+            appendLine()
+            appendLine(WELCOME_ERROR_STEP)
+            appendLine()
+            appendLine(WELCOME_WORTH_KNOWING)
+            appendLine()
+            appendLine(WELCOME_WORTH_KNOWING_BODY)
+            appendLine()
+        }
         appendLine(BRIEFING)
         if (edition.briefing.isNotEmpty()) appendLine(edition.briefing)
         appendLine()
@@ -81,6 +114,7 @@ object EditionTranscript {
     )
 
     private enum class Section {
+        Welcome,
         Stories,
         Calendar,
         Tasks,
@@ -106,12 +140,19 @@ object EditionTranscript {
         val stories = mutableListOf<EditionStory>()
         val events = mutableListOf<EditionEvent>()
         val tasks = mutableListOf<EditionTask>()
-        var section = Section.Stories
+        var section = if (isSample && hasBriefingHeader(blocks, index)) {
+            Section.Welcome
+        } else {
+            Section.Stories
+        }
         while (index < blocks.size) {
             val lines = blocks[index].map { it.trim() }.filter { it.isNotEmpty() }
             index += 1
             if (lines.isEmpty()) continue
             when (lines.first()) {
+                WELCOME -> {
+                    section = Section.Welcome
+                }
                 BRIEFING -> {
                     briefing = lines.drop(1).joinToString("\n")
                     section = Section.Stories
@@ -125,6 +166,7 @@ object EditionTranscript {
                     section = Section.Tasks
                 }
                 else -> when (section) {
+                    Section.Welcome -> Unit
                     Section.Stories -> stories += storyFrom(lines)
                     Section.Calendar -> events += eventsFrom(lines)
                     Section.Tasks -> tasks += tasksFrom(lines)
@@ -132,6 +174,13 @@ object EditionTranscript {
             }
         }
         return Parsed(mastheadName, dateLine, isSample, briefing, stories, events, tasks)
+    }
+
+    private fun hasBriefingHeader(blocks: List<List<String>>, fromIndex: Int): Boolean {
+        for (i in fromIndex until blocks.size) {
+            if (blocks[i].firstOrNull()?.trim() == BRIEFING) return true
+        }
+        return false
     }
 
     private fun sectionBlocks(text: String): List<List<String>> {

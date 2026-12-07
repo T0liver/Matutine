@@ -771,6 +771,59 @@ class EditionGenerateStateTest {
         assertEquals(3, storedSources?.revision)
     }
 
+    @Test
+    fun welcomeStaysAcrossFreshInstallSavedFeedAndFailedGenerateAndLeavesWhenGenerateSucceeds() {
+        var shouldFailGenerate = true
+        val gate = CompletableDeferred<Edition>()
+        var blockGenerate = false
+        val repository = FakeEditionRepository(
+            sample,
+            initialSaveSucceeds = true,
+            generate = {
+                if (shouldFailGenerate) error(FEED_DIDNT_LOAD)
+                if (blockGenerate) gate.await() else finished
+            },
+        )
+        val viewModel = viewModel(repository)
+
+        // 1. Fresh install: sample loads with welcome and sample stories intact.
+        val fresh = viewModel.state as EditionUiState.Ready
+        assertTrue(showsWelcomeBlock(fresh.edition.isSample))
+        assertTrue(fresh.edition.stories.isNotEmpty())
+        assertTrue(EditionTranscript.render(fresh.edition).contains(EditionCopy.WELCOME_OPENING))
+
+        // 2. Generate with no feed: sample and welcome stay, notice is "That feed didn't load.".
+        viewModel.generate()
+        val afterNoFeed = viewModel.state as EditionUiState.Ready
+        assertTrue(showsWelcomeBlock(afterNoFeed.edition.isSample))
+        assertEquals(FEED_DIDNT_LOAD, afterNoFeed.notice)
+        assertEquals(sample.stories, afterNoFeed.edition.stories)
+
+        // 3. Add a feed without generating: welcome and sample stories stay.
+        viewModel.addFeed("https://example.com/rss.xml")
+        val afterAddFeed = viewModel.state as EditionUiState.Ready
+        assertTrue(showsWelcomeBlock(afterAddFeed.edition.isSample))
+        assertEquals(sample.stories, afterAddFeed.edition.stories)
+
+        // 4. While generation runs: sample and welcome remain readable under "Setting today's edition.".
+        shouldFailGenerate = false
+        blockGenerate = true
+        viewModel.generate()
+        val whileGenerating = viewModel.state as EditionUiState.Ready
+        assertTrue(whileGenerating.generating)
+        assertTrue(showsWelcomeBlock(whileGenerating.edition.isSample))
+
+        // 5. Generate succeeds: morning edition replaces sample; welcome and SAMPLE EDITION are gone.
+        gate.complete(finished)
+        val afterSuccess = viewModel.state as EditionUiState.Ready
+        assertFalse(afterSuccess.generating)
+        assertFalse(showsWelcomeBlock(afterSuccess.edition.isSample))
+        val realTranscript = EditionTranscript.render(afterSuccess.edition)
+        assertFalse(realTranscript.contains(EditionTranscript.SAMPLE))
+        assertFalse(realTranscript.contains(EditionTranscript.WELCOME))
+        assertFalse(realTranscript.contains(EditionCopy.WELCOME_OPENING))
+    }
+
     private fun viewModel(repository: EditionRepository) =
         EditionViewModel(repository, CoroutineScope(Dispatchers.Unconfined))
 }

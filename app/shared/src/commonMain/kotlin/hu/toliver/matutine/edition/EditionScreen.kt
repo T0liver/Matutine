@@ -51,7 +51,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import hu.toliver.matutine.browser.openUrl
 import hu.toliver.matutine.ui.components.AddField
@@ -62,9 +67,11 @@ import hu.toliver.matutine.ui.components.NoticeUnderlineOffset
 import hu.toliver.matutine.ui.components.NoticeUnderlineThickness
 import hu.toliver.matutine.ui.components.EmptyStateView
 import hu.toliver.matutine.ui.components.Hairline
+import hu.toliver.matutine.ui.components.PrimaryButton
 import hu.toliver.matutine.ui.components.QuietButton
 import hu.toliver.matutine.ui.components.SectionHeader
 import hu.toliver.matutine.ui.components.SecondaryButton
+import hu.toliver.matutine.ui.components.SubHeader
 import hu.toliver.matutine.ui.components.paper.EditionChoice
 import hu.toliver.matutine.ui.components.paper.EditionSwitcher
 import hu.toliver.matutine.ui.components.paper.EventRow
@@ -578,6 +585,7 @@ private fun ShellScope.EditionContent(
                 if (!edition.isSample && showNoTopicLine) {
                     NoTopicLine(onClick = onOpenInterests)
                 }
+                val onAddFeed = welcomeAddFeedAction(actions)
                 if (wide) {
                     WideEditionBody(
                         edition = edition,
@@ -589,9 +597,10 @@ private fun ShellScope.EditionContent(
                         tasksReadOnly = tasksReadOnly,
                         lightEdit = lightEdit,
                         addTaskFocus = addTaskFocus,
+                        onAddFeed = onAddFeed,
                     )
                 } else {
-                    MainColumn(edition, twoColumns = false, lightEdit = lightEdit)
+                    MainColumn(edition, twoColumns = false, lightEdit = lightEdit, onAddFeed = onAddFeed)
                     // Under the stories: two columns from 600dp of content, one under the other below it.
                     val dayBlocks: @Composable (Modifier) -> Unit = { blockModifier ->
                         CalendarBlock(
@@ -695,6 +704,9 @@ private class TextFocusWithin {
  * The rail holds Calendar then Tasks and stays in view while the stories scroll, when it is
  * shorter than the window.
  */
+internal fun welcomeAddFeedAction(actions: EditionBarActions): (() -> Unit)? =
+    actions.onSources ?: actions.onAdmin
+
 @Composable
 private fun ShellScope.WideEditionBody(
     edition: Edition,
@@ -706,6 +718,7 @@ private fun ShellScope.WideEditionBody(
     tasksReadOnly: Boolean,
     lightEdit: LightEditHooks?,
     addTaskFocus: FocusRequester,
+    onAddFeed: (() -> Unit)?,
 ) {
     val wideWindow = rememberIsWide()
     val railWidth = editionRailWidth(wideWindow)
@@ -717,7 +730,7 @@ private fun ShellScope.WideEditionBody(
         Column(
             modifier = Modifier.weight(1f),
         ) {
-            MainColumn(edition, twoColumns, lightEdit)
+            MainColumn(edition, twoColumns, lightEdit, onAddFeed)
         }
         Column(modifier = Modifier.width(railWidth).stickyInScroll(scrollState, EditionRailStickyInset)) {
             CalendarBlock(
@@ -775,19 +788,161 @@ private fun LightEditStatusRow(lightEdit: LightEditHooks, savedKey: Any?) {
     }
 }
 
-/** The main column: the briefing, the page rule, then the stories in rank order. */
+/** The main column: the sample welcome (when a sample), the briefing, the page rule, then the stories in rank order. */
 @Composable
 private fun MainColumn(
     edition: Edition,
     twoColumns: Boolean,
     lightEdit: LightEditHooks?,
+    onAddFeed: (() -> Unit)?,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (showsWelcomeBlock(edition.isSample)) {
+            WelcomeBlock(onAddFeed = onAddFeed)
+        }
         BriefingBlock(edition.briefing, lightEdit)
         Spacer(Modifier.height(Space.s6))
         Box(modifier = Modifier.fillMaxWidth().height(StoriesRuleThickness).background(MatutineTheme.colors.ink))
         Stories(edition.stories, twoColumns, lightEdit)
     }
+}
+
+@Composable
+private fun WelcomeBlock(onAddFeed: (() -> Unit)?) {
+    val colors = MatutineTheme.colors
+    val openingStyle = MatutineTheme.type.briefing.copy(color = colors.ink)
+    val readingStyle = MatutineTheme.type.reading.copy(color = colors.ink)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SectionHeader(EditionCopy.WELCOME_HEADING)
+        Text(
+            text = EditionCopy.WELCOME_OPENING,
+            style = openingStyle,
+            modifier = Modifier.readingMeasure(openingStyle),
+        )
+        Spacer(Modifier.height(Space.s3))
+        Text(
+            text = EditionCopy.WELCOME_EXAMPLES,
+            style = readingStyle,
+            modifier = Modifier.readingMeasure(readingStyle),
+        )
+        SubHeader(EditionCopy.WELCOME_WHAT_TO_DO)
+        InlineLinkText(
+            text = EditionCopy.WELCOME_ADD_FEED_STEP,
+            style = readingStyle,
+            modifier = Modifier.readingMeasure(readingStyle),
+        )
+        Spacer(Modifier.height(Space.s3))
+        Text(
+            text = EditionCopy.WELCOME_GENERATE_STEP,
+            style = readingStyle,
+            modifier = Modifier.readingMeasure(readingStyle),
+        )
+        Spacer(Modifier.height(Space.s3))
+        Text(
+            text = EditionCopy.WELCOME_ERROR_STEP,
+            style = readingStyle,
+            modifier = Modifier.readingMeasure(readingStyle),
+        )
+        SubHeader(EditionCopy.WELCOME_WORTH_KNOWING)
+        Text(
+            text = EditionCopy.WELCOME_WORTH_KNOWING_BODY,
+            style = readingStyle,
+            modifier = Modifier.readingMeasure(readingStyle),
+        )
+        if (onAddFeed != null) {
+            Spacer(Modifier.height(Space.s5))
+            PrimaryButton(
+                text = EditionCopy.WELCOME_ADD_FEED,
+                onClick = onAddFeed,
+                icon = MatutineIcons.Plus,
+            )
+        }
+        Spacer(Modifier.height(Space.s6))
+        Hairline()
+    }
+}
+
+private val InlineMarkdownLink = Regex("""\[([^\]]+)]\((https?://[^)\s]+)\)""")
+
+internal data class ParsedInlineLink(
+    val plainText: String,
+    val label: String,
+    val url: String,
+    val range: IntRange,
+)
+
+internal fun parseInlineMarkdownLink(text: String): ParsedInlineLink? {
+    val match = InlineMarkdownLink.find(text) ?: return null
+    val label = match.groupValues[1]
+    val url = match.groupValues[2]
+    val start = match.range.first
+    val plain = text.substring(0, start) + label + text.substring(match.range.last + 1)
+    return ParsedInlineLink(
+        plainText = plain,
+        label = label,
+        url = url,
+        range = start until (start + label.length),
+    )
+}
+
+/**
+ * Renders prose that may contain one inline `[label](url)` link so only the link text itself is
+ * clickable and underlined (using the live `ink` colour, avoiding the Desktop `TextDecoration` cache).
+ */
+@Composable
+private fun InlineLinkText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+) {
+    val parsed = remember(text) { parseInlineMarkdownLink(text) }
+    if (parsed == null) {
+        Text(text = text, style = style, modifier = modifier)
+        return
+    }
+    val linkColor = MatutineTheme.colors.ink
+    val annotated = remember(parsed, linkColor) {
+        buildAnnotatedString {
+            append(parsed.plainText.substring(0, parsed.range.first))
+            withLink(
+                LinkAnnotation.Clickable(
+                    tag = parsed.url,
+                    styles = TextLinkStyles(style = SpanStyle(color = linkColor)),
+                    linkInteractionListener = { openUrl(parsed.url) },
+                ),
+            ) {
+                append(parsed.label)
+            }
+            append(parsed.plainText.substring(parsed.range.last + 1))
+        }
+    }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text = annotated,
+        style = style,
+        onTextLayout = { layout = it },
+        modifier = modifier.drawBehind {
+            val result = layout ?: return@drawBehind
+            if (parsed.range.isEmpty()) return@drawBehind
+            val firstLine = result.getLineForOffset(parsed.range.first)
+            val lastLine = result.getLineForOffset(parsed.range.last)
+            for (line in firstLine..lastLine) {
+                val segStart = maxOf(parsed.range.first, result.getLineStart(line))
+                val segEnd = minOf(parsed.range.last + 1, result.getLineEnd(line, visibleEnd = true))
+                if (segEnd > segStart) {
+                    val left = result.getBoundingBox(segStart).left
+                    val right = result.getBoundingBox(segEnd - 1).right
+                    val y = result.getLineBaseline(line) + NoticeUnderlineOffset.toPx()
+                    drawLine(
+                        color = linkColor,
+                        start = Offset(left, y),
+                        end = Offset(right, y),
+                        strokeWidth = NoticeUnderlineThickness.toPx(),
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable

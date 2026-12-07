@@ -30,6 +30,7 @@ const val TYPEWRITER_RANK_SECONDARY: String = "Secondary"
 const val TYPEWRITER_RANK_NOTE: String = "Note"
 
 private val SectionHeaders = setOf(
+    EditionTranscript.WELCOME,
     EditionTranscript.BRIEFING,
     EditionTranscript.CALENDAR,
     EditionTranscript.TASKS,
@@ -60,6 +61,7 @@ fun typewriterStoryRank(storyIndex: Int, ranks: List<StoryRank>): StoryRank =
 
 enum class TypewriterBlockKind {
     Header,
+    Welcome,
     Briefing,
     Story,
     Calendar,
@@ -72,6 +74,8 @@ sealed interface TypewriterLineRole {
     data object Date : TypewriterLineRole
     data object SampleStamp : TypewriterLineRole
     data object Section : TypewriterLineRole
+    data object WelcomeSubheading : TypewriterLineRole
+    data object WelcomeBody : TypewriterLineRole
     data object Briefing : TypewriterLineRole
     data class StoryHeadline(val rank: StoryRank) : TypewriterLineRole
     data object StorySource : TypewriterLineRole
@@ -525,6 +529,7 @@ private data class RawLineSlice(
 )
 
 private enum class ParseSection {
+    Welcome,
     Stories,
     Calendar,
     Tasks,
@@ -583,6 +588,7 @@ fun analyzeTypewriterLines(
     var rawBlockCursor = 0
 
     // First block is the masthead header unless it begins with a section header.
+    var isSample = false
     if (rawBlocks.first().first().trimmed !in SectionHeaders) {
         val headerSlices = rawBlocks.first()
         val blockIdx = blocks.size
@@ -590,6 +596,7 @@ fun analyzeTypewriterLines(
         headerSlices.forEach { slice ->
             lineBlockIndices[slice.lineIndex] = blockIdx
             roles[slice.lineIndex] = if (slice.trimmed == EditionTranscript.SAMPLE) {
+                isSample = true
                 TypewriterLineRole.SampleStamp
             } else if (nonSampleSeen++ == 0) {
                 TypewriterLineRole.EditionName
@@ -608,7 +615,11 @@ fun analyzeTypewriterLines(
         rawBlockCursor = 1
     }
 
-    var section = ParseSection.Stories
+    var section = if (isSample && hasBriefingHeader(rawBlocks, rawBlockCursor)) {
+        ParseSection.Welcome
+    } else {
+        ParseSection.Stories
+    }
     var storyCount = 0
 
     while (rawBlockCursor < rawBlocks.size) {
@@ -619,6 +630,19 @@ fun analyzeTypewriterLines(
 
         val firstTrimmed = slices.first().trimmed
         when (firstTrimmed) {
+            EditionTranscript.WELCOME -> {
+                roles[slices.first().lineIndex] = TypewriterLineRole.Section
+                assignWelcomeRoles(slices.drop(1), roles)
+                section = ParseSection.Welcome
+                blocks += TypewriterBlock(
+                    blockIndex = blockIdx,
+                    kind = TypewriterBlockKind.Welcome,
+                    firstLineIndex = slices.first().lineIndex,
+                    lastLineIndex = slices.last().lineIndex,
+                    startOffset = slices.first().startOffset,
+                    endOffset = slices.last().endOffset,
+                )
+            }
             EditionTranscript.BRIEFING -> {
                 roles[slices.first().lineIndex] = TypewriterLineRole.Section
                 slices.drop(1).forEach { slice ->
@@ -661,6 +685,17 @@ fun analyzeTypewriterLines(
                 )
             }
             else -> when (section) {
+                ParseSection.Welcome -> {
+                    assignWelcomeRoles(slices, roles)
+                    blocks += TypewriterBlock(
+                        blockIndex = blockIdx,
+                        kind = TypewriterBlockKind.Welcome,
+                        firstLineIndex = slices.first().lineIndex,
+                        lastLineIndex = slices.last().lineIndex,
+                        startOffset = slices.first().startOffset,
+                        endOffset = slices.last().endOffset,
+                    )
+                }
                 ParseSection.Stories -> {
                     val currentStoryIdx = storyCount
                     storyCount += 1
@@ -757,6 +792,10 @@ fun buildTypewriterAnnotatedString(
                 builder.addStyle(type.stamp.spanWithColor(colors.sig), start, end)
             TypewriterLineRole.Section ->
                 builder.addStyle(type.section.spanWithColor(colors.ink), start, end)
+            TypewriterLineRole.WelcomeSubheading ->
+                builder.addStyle(type.sub.spanWithColor(colors.ink), start, end)
+            TypewriterLineRole.WelcomeBody ->
+                builder.addStyle(type.reading.spanWithColor(colors.ink), start, end)
             TypewriterLineRole.Briefing ->
                 builder.addStyle(type.briefing.spanWithColor(colors.ink), start, end)
             is TypewriterLineRole.StoryHeadline -> {
@@ -825,6 +864,27 @@ private data class TypewriterVisualTransformation(
 private fun androidx.compose.ui.text.TextStyle.spanWithColor(
     color: androidx.compose.ui.graphics.Color,
 ): SpanStyle = toSpanStyle().copy(color = color)
+
+private fun hasBriefingHeader(rawBlocks: List<List<RawLineSlice>>, fromIndex: Int): Boolean {
+    for (i in fromIndex until rawBlocks.size) {
+        if (rawBlocks[i].firstOrNull()?.trimmed == EditionTranscript.BRIEFING) return true
+    }
+    return false
+}
+
+private fun assignWelcomeRoles(
+    slices: List<RawLineSlice>,
+    roles: Array<TypewriterLineRole>,
+) {
+    slices.forEach { slice ->
+        roles[slice.lineIndex] = when (slice.trimmed) {
+            EditionTranscript.WELCOME_WHAT_TO_DO,
+            EditionTranscript.WELCOME_WORTH_KNOWING,
+            -> TypewriterLineRole.WelcomeSubheading
+            else -> TypewriterLineRole.WelcomeBody
+        }
+    }
+}
 
 private fun assignEventRoles(
     slices: List<RawLineSlice>,
