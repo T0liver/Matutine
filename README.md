@@ -1,125 +1,90 @@
-# Matutine
+<h1><img src="docs/images/mark.svg" width="48" height="48" alt=""> Matutine</h1>
 
-Matutine is a morning newspaper for Android, Desktop, and the browser (Kotlin Multiplatform, Compose). **This README's judge path** gets you from a fresh clone to a visible front page in a few minutes — on a phone, on Desktop, and in a browser on your LAN. You do not need an account, an AI key, or to answer any interest questions.
+Matutine is a personal morning newspaper for Android, desktop, and the browser, built with Kotlin Multiplatform and Compose Multiplatform. Android and Desktop work with no server. A LAN server is optional.
 
-Release [v0.1.0](https://github.com/T0liver/Matutine/releases/tag/v0.1.0) has installable downloads for each client and the server. The sections below also keep the local debug steps.
+## Watch the demo
 
-## Prerequisites
+The video shows the sample front page, leaving the sample, the desktop typewriter, and the same edition in the browser.
 
-- Git
-- **JDK 17 or newer** (the build uses the JDK that runs Gradle)
-- A terminal at the repo root
+[Demo video](VIDEO_URL)
 
-**Android only:** either [Android Studio](https://developer.android.com/studio) with the Android SDK, or the SDK command-line tools with `ANDROID_HOME` pointing at that SDK (for example `~/Android/Sdk`). An emulator or a USB-connected phone with USB debugging enabled.
+![Matutine sample edition front page](docs/images/front-page.png)
 
-**Desktop only:** JDK 17+ is enough on Linux, Windows, or macOS.
+## Run it
 
-**Server and browser (Milestone B):** [Docker](https://docs.docker.com/engine/install/) with the `docker` CLI on the machine that runs the server.
+**Prerequisites:** Git, JDK 17 or newer, the Android SDK for Android (`ANDROID_HOME`, for example `~/Android/Sdk`, plus an emulator or USB device), and Docker for the server.
 
-## Judge path — Desktop
+Source is the current app. On first launch, every target opens today's sample edition: the **Matutine** masthead, `SAMPLE EDITION`, the welcome ("This is a sample. Add a feed to make today's paper."), briefing, stories, events, and tasks. No account, no Gemini key, and no Interests gate appear.
 
-Download an installer from Release [v0.1.0](https://github.com/T0liver/Matutine/releases/tag/v0.1.0):
+Downloads in Release [v0.1.0](https://github.com/T0liver/Matutine/releases/tag/v0.1.0) are the November build.
 
-- Linux: [`matutine-linux-v0.1.0.deb`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-linux-v0.1.0.deb)
-- Windows: [`matutine-windows-v0.1.0.msi`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-windows-v0.1.0.msi)
-- macOS (unsigned, not notarized): [`matutine-macos-v0.1.0.dmg`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-macos-v0.1.0.dmg)
+### Desktop
 
-Or build and run the local debug app:
-
-1. Clone the repository and `cd` into it.
-2. Run:
-
-   ```bash
-   ./gradlew :app:desktopApp:run
-   ```
-
-3. On first launch the window opens on **today's sample edition**: masthead **Matutine**, a **SAMPLE EDITION** line, briefing, ranked stories, calendar events, and tasks. Tapping a headline opens its source in the system browser.
-4. Optional: `./gradlew :app:desktopApp:hotRun --auto` starts the app with Compose hot reload for development.
-
-No login, API key, or Interests screen appears on this path.
-
-## Judge path — Android
-
-Download [`matutine-android-v0.1.0.apk`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-v0.1.0.apk) and install it, or build a local debug app below. The Android App Bundle is [`matutine-android-bundle-v0.1.0.aab`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-bundle-v0.1.0.aab).
-
-### Option A — Android Studio (recommended)
-
-1. Clone the repository.
-2. Open the project folder in Android Studio and wait for Gradle sync.
-3. Start an emulator or connect a phone with USB debugging.
-4. Run the **androidApp** configuration (green run button).
-5. On first launch you should see the same **sample edition** as on Desktop: **SAMPLE EDITION**, filled briefing, stories, calendar, and tasks.
-
-### Option B — Command line
-
-1. Clone the repository and `cd` into it.
-2. Set `ANDROID_HOME` to your SDK (for example `export ANDROID_HOME=~/Android/Sdk`).
-3. Start an emulator from Android Studio, or connect a device; confirm it appears in `adb devices`.
-4. Build and install:
-
-   ```bash
-   ./gradlew :app:androidApp:installDebug
-   ```
-
-5. Open **Matutine** from the launcher. First launch shows the **sample edition** described above.
-
-No login, API key, or Interests screen appears on this path.
-
-## Judge path — Server and browser
-
-Use a home or office LAN. **Do not** expose the server to the public internet — no reverse proxy, port forwarding, or tunnel for the contest judge path.
-
-Download [`matutine-server-v0.1.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-server-v0.1.0.tar.gz) and load that image (this is `docker load`, not a registry pull). The `-i` argument is the path to that downloaded file: run the command from the directory that contains it, or pass a path to it:
+From source:
 
 ```bash
-docker load -i matutine-server-v0.1.0.tar.gz
+./gradlew :app:desktopApp:run
 ```
 
-Or clone the repository, `cd` into it, and build the image locally (the first build runs Gradle inside Docker and can take several minutes):
+For development with Compose hot reload: `./gradlew :app:desktopApp:hotRun --auto`.
+
+November build (`v0.1.0`): [Linux (`.deb`)](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-linux-v0.1.0.deb), [Windows (`.msi`)](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-windows-v0.1.0.msi), [macOS (`.dmg`, unsigned)](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-macos-v0.1.0.dmg).
+
+### Android
+
+From source, with `ANDROID_HOME` set and a device or emulator visible in `adb devices`:
+
+```bash
+./gradlew :app:androidApp:installDebug
+```
+
+You can also open the repository in Android Studio and run the **androidApp** configuration.
+
+November build (`v0.1.0`): [APK](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-v0.1.0.apk), [Android App Bundle](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-bundle-v0.1.0.aab).
+
+### Server and browser
+
+Run the server on a home or office LAN only.
+
+From source:
 
 ```bash
 docker build -f server/Dockerfile -t matutine-server .
-```
-
-Start the server on port 8080 and keep papers in a Docker volume. Use the same command after either `docker load` or `docker build`:
-
-```bash
 docker run --rm -p 8080:8080 -v matutine-data:/data matutine-server
 ```
 
-With no `MATUTINE_TOKEN` set, the shared token is the literal `matutine-demo`.
+With no `MATUTINE_TOKEN` set, the shared token is `matutine-demo`. Open `http://127.0.0.1:8080/` on the host, or `http://<LAN-IP>:8080/` from another device on the LAN.
 
-In a browser on the same machine, open `http://127.0.0.1:8080/`. From another device on the LAN, use `http://<this-host's-LAN-IP>:8080/` (plain `http` on the LAN is expected).
+November image (`v0.1.0`): download [`matutine-server-v0.1.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-server-v0.1.0.tar.gz), load it with `docker load -i matutine-server-v0.1.0.tar.gz`, and start it with the same `docker run` command.
 
-The token gate is the first screen: enter `matutine-demo` and submit. After a valid token you should see today's **sample edition** — masthead **Matutine**, **SAMPLE EDITION**, briefing, ranked stories, calendar events, and tasks — the same content shape as on Android and Desktop.
+## Try the key features
 
-A wrong token shows **That token doesn't match.** and keeps what you typed. No login, AI key, or Admin setup is required for this path.
+- **Leave the sample.** Open **Sources** (or **Add a feed** from the welcome), add one RSS or Atom address, and run **Generate today's edition**.
+- **Interests.** Open **Interests** and pick or add topics. Topics change which story leads on the next edition. No Gemini key is required; without a key, the briefing includes the extractive line "Summary assembled from headlines."
+- **Desktop typewriter.** Open **Typewriter** on Desktop to rewrite the briefing or stories directly on the page. Running **Generate today's edition** again keeps your edits.
+- **Android.** Today's edition arrives with a morning notification, reads today's events from the phone calendar, and tracks tasks on the front page.
+- **Server and browser.** Enter `matutine-demo` at the shared token gate, open **Admin** to manage sources and topics, and use light edit in the browser. Point Android or Desktop at the server address with the same token to read the same edition on the phone.
 
-## If the sample does not load
+## What this is
 
-The page shows **The sample edition didn't load.** with a retry control. Use **Retry** once. **Settings** is available but not required for the judge demo.
+Matutine produces one finished front page per day. Story rank follows only the topics the reader named.
 
-## What this README does not cover
+It is not a chat assistant, not an archive, not an iOS app, and not a public server. Keep the server on your LAN.
 
-- **iOS** is not a target for this entry.
-- **VPN, reverse-proxy, and public-internet exposure** for the server — keep it on your LAN for the judge path.
-- **Pulling a pre-published image from a registry** is out of scope. Download `matutine-server-v0.1.0.tar.gz` and load it with `docker load`. Keep the server on your LAN.
+## How it is put together
 
----
+- [`core`](./core/src): edition generator, ranking, and repositories.
+- [`app/shared`](./app/shared/src): shared Compose Multiplatform UI.
+- [`app/androidApp`](./app/androidApp), [`app/desktopApp`](./app/desktopApp), [`app/webApp`](./app/webApp): platform entry points.
+- [`server`](./server): Ktor server, morning clock, and hosted web client.
 
-## Project layout (contributors)
+All clients talk to one repository interface, backed by local storage or HTTP. Built with [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html) and [Compose Multiplatform](https://kotlinlang.org/compose-multiplatform/).
 
-This is a Kotlin Multiplatform project with Android, Desktop (JVM), and server modules. Shared UI lives under [`app/shared`](./app/shared/src); domain logic under [`core`](./core/src).
-
-### Other run targets
-
-- Android APK only: `./gradlew :app:androidApp:assembleDebug`
-- Server JVM dev (not the judge path; judges use Docker above): `./gradlew :server:run`
-- Web app (server-hosted later): `./gradlew :app:webApp:wasmJsBrowserDevelopmentRun` or `./gradlew :app:webApp:jsBrowserDevelopmentRun`
-
-### Tests
+## Tests
 
 - `./gradlew :core:jvmTest :app:shared:jvmTest`
 - Android instrumented tests: `./gradlew :app:shared:testAndroidHostTest`
 
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html) and [Compose Multiplatform](https://kotlinlang.org/compose-multiplatform/).
+## License
+
+MIT. See [LICENSE](LICENSE).
