@@ -8,7 +8,7 @@ adaptive
 
 ## Users
 
-- **O** is the primary user. O reads a personal morning newspaper on the phone, and edits it on the desktop like a page rather than a form. With a server running, O also reads and lightly edits it in the browser.
+- **Tom** is the primary user. Tom reads a personal morning newspaper on the phone, and edits it on the desktop like a page rather than a form. With a server running, Tom also reads and lightly edits it in the browser.
 - **Sam** is a KotlinConf 2027 contest judge. Sam has a few minutes, no prior context, no account and no AI key, and must see a finished front page from a fresh clone.
 - Non-users: no second person (no sharing, multi-user editing or accounts), no iOS user, no team or newsroom, and no public-internet audience. Server reach is the LAN.
 
