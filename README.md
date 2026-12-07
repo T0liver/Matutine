@@ -6,9 +6,7 @@ Matutine is a personal morning newspaper for Android, desktop, and the browser, 
 
 The video shows the sample front page, leaving the sample, the desktop typewriter, and the same edition in the browser.
 
-[Demo video](VIDEO_URL)
-
-![Matutine sample edition front page](docs/images/front-page.png)
+[Demo video](https://drive.google.com/file/d/198fYuAr_v-2sxrtJU34YSO0NRolU68NP/)
 
 ## Run it
 
@@ -16,7 +14,7 @@ The video shows the sample front page, leaving the sample, the desktop typewrite
 
 Source is the current app. On first launch, every target opens today's sample edition: the **Matutine** masthead, `SAMPLE EDITION`, the welcome ("This is a sample. Add a feed to make today's paper."), briefing, stories, events, and tasks. No account, no Gemini key, and no Interests gate appear.
 
-Downloads in Release [v0.1.0](https://github.com/T0liver/Matutine/releases/tag/v0.1.0) are the November build.
+Downloads in Release [v1.0.0](https://github.com/T0liver/Matutine/releases/tag/v1.0.0) are the current app.
 
 ### Desktop
 
@@ -28,7 +26,7 @@ From source:
 
 For development with Compose hot reload: `./gradlew :app:desktopApp:hotRun --auto`.
 
-November build (`v0.1.0`): [Linux (`.deb`)](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-linux-v0.1.0.deb), [Windows (`.msi`)](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-windows-v0.1.0.msi), [macOS (`.dmg`, unsigned)](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-macos-v0.1.0.dmg).
+Release (`v1.0.0`): [Linux (`.deb`)](https://github.com/T0liver/Matutine/releases/download/v1.0.0/matutine-linux-v1.0.0.deb), [Windows (`.msi`)](https://github.com/T0liver/Matutine/releases/download/v1.0.0/matutine-windows-v1.0.0.msi), [macOS (`.dmg`, unsigned)](https://github.com/T0liver/Matutine/releases/download/v1.0.0/matutine-macos-v1.0.0.dmg).
 
 ### Android
 
@@ -40,7 +38,7 @@ From source, with `ANDROID_HOME` set and a device or emulator visible in `adb de
 
 You can also open the repository in Android Studio and run the **androidApp** configuration.
 
-November build (`v0.1.0`): [APK](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-v0.1.0.apk), [Android App Bundle](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-android-bundle-v0.1.0.aab).
+Release (`v1.0.0`): [APK](https://github.com/T0liver/Matutine/releases/download/v1.0.0/matutine-android-v1.0.0.apk), [Android App Bundle](https://github.com/T0liver/Matutine/releases/download/v1.0.0/matutine-android-bundle-v1.0.0.aab).
 
 ### Server and browser
 
@@ -55,7 +53,7 @@ docker run --rm -p 8080:8080 -v matutine-data:/data matutine-server
 
 With no `MATUTINE_TOKEN` set, the shared token is `matutine-demo`. Open `http://127.0.0.1:8080/` on the host, or `http://<LAN-IP>:8080/` from another device on the LAN.
 
-November image (`v0.1.0`): download [`matutine-server-v0.1.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v0.1.0/matutine-server-v0.1.0.tar.gz), load it with `docker load -i matutine-server-v0.1.0.tar.gz`, and start it with the same `docker run` command.
+Release image (`v1.0.0`): download [`matutine-server-v1.0.0.tar.gz`](https://github.com/T0liver/Matutine/releases/download/v1.0.0/matutine-server-v1.0.0.tar.gz), load it with `docker load -i matutine-server-v1.0.0.tar.gz`, and start it with the same `docker run` command.
 
 ## Try the key features
 
@@ -64,12 +62,6 @@ November image (`v0.1.0`): download [`matutine-server-v0.1.0.tar.gz`](https://gi
 - **Desktop typewriter.** Open **Typewriter** on Desktop to rewrite the briefing or stories directly on the page. Running **Generate today's edition** again keeps your edits.
 - **Android.** Today's edition arrives with a morning notification, reads today's events from the phone calendar, and tracks tasks on the front page.
 - **Server and browser.** Enter `matutine-demo` at the shared token gate, open **Admin** to manage sources and topics, and use light edit in the browser. Point Android or Desktop at the server address with the same token to read the same edition on the phone.
-
-## What this is
-
-Matutine produces one finished front page per day. Story rank follows only the topics the reader named.
-
-It is not a chat assistant, not an archive, not an iOS app, and not a public server. Keep the server on your LAN.
 
 ## How it is put together
 

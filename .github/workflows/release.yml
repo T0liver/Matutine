@@ -198,7 +198,7 @@ jobs:
         with:
           path: dist
 
-      - name: Rename assets for v0.1.0
+      - name: Rename assets for v1.0.0
         run: |
           set -euo pipefail
           mkdir -p release
@@ -227,20 +227,20 @@ jobs:
             fi
           }
 
-          rename_one dist/matutine-android-apk '*.apk' matutine-android-v0.1.0.apk
-          rename_one dist/matutine-android-aab '*.aab' matutine-android-bundle-v0.1.0.aab
-          rename_one dist/matutine-desktop-linux-deb '*.deb' matutine-linux-v0.1.0.deb
-          rename_one dist/matutine-desktop-windows-msi '*.msi' matutine-windows-v0.1.0.msi
-          rename_one dist/matutine-desktop-macos-dmg '*.dmg' matutine-macos-v0.1.0.dmg
-          rename_one dist/matutine-server-docker-image '*.tar.gz' matutine-server-v0.1.0.tar.gz
+          rename_one dist/matutine-android-apk '*.apk' matutine-android-v1.0.0.apk
+          rename_one dist/matutine-android-aab '*.aab' matutine-android-bundle-v1.0.0.aab
+          rename_one dist/matutine-desktop-linux-deb '*.deb' matutine-linux-v1.0.0.deb
+          rename_one dist/matutine-desktop-windows-msi '*.msi' matutine-windows-v1.0.0.msi
+          rename_one dist/matutine-desktop-macos-dmg '*.dmg' matutine-macos-v1.0.0.dmg
+          rename_one dist/matutine-server-docker-image '*.tar.gz' matutine-server-v1.0.0.tar.gz
 
           required=(
-            matutine-android-v0.1.0.apk
-            matutine-android-bundle-v0.1.0.aab
-            matutine-linux-v0.1.0.deb
-            matutine-windows-v0.1.0.msi
-            matutine-macos-v0.1.0.dmg
-            matutine-server-v0.1.0.tar.gz
+            matutine-android-v1.0.0.apk
+            matutine-android-bundle-v1.0.0.aab
+            matutine-linux-v1.0.0.deb
+            matutine-windows-v1.0.0.msi
+            matutine-macos-v1.0.0.dmg
+            matutine-server-v1.0.0.tar.gz
           )
           for name in "${required[@]}"; do
             if [[ ! -s "release/${name}" ]]; then
@@ -249,7 +249,7 @@ jobs:
             fi
           done
 
-      - name: Publish GitHub Release v0.1.0
+      - name: Publish GitHub Release v1.0.0
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -257,16 +257,16 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${RELEASE_TARGET}" ]]; then
-            echo "No commit SHA to tag for v0.1.0" >&2
+            echo "No commit SHA to tag for v1.0.0" >&2
             exit 1
           fi
           files=(
-            release/matutine-android-v0.1.0.apk
-            release/matutine-android-bundle-v0.1.0.aab
-            release/matutine-linux-v0.1.0.deb
-            release/matutine-windows-v0.1.0.msi
-            release/matutine-macos-v0.1.0.dmg
-            release/matutine-server-v0.1.0.tar.gz
+            release/matutine-android-v1.0.0.apk
+            release/matutine-android-bundle-v1.0.0.aab
+            release/matutine-linux-v1.0.0.deb
+            release/matutine-windows-v1.0.0.msi
+            release/matutine-macos-v1.0.0.dmg
+            release/matutine-server-v1.0.0.tar.gz
           )
           for file in "${files[@]}"; do
             if [[ ! -s "$file" ]]; then
@@ -274,30 +274,30 @@ jobs:
               exit 1
             fi
           done
-          if gh release view v0.1.0 --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload v0.1.0 "${files[@]}" --repo "$GH_REPO" --clobber
+          if gh release view v1.0.0 --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload v1.0.0 "${files[@]}" --repo "$GH_REPO" --clobber
           else
-            gh release create v0.1.0 "${files[@]}" \
+            gh release create v1.0.0 "${files[@]}" \
               --repo "$GH_REPO" \
               --target "$RELEASE_TARGET" \
-              --title "v0.1.0" \
-              --notes "Matutine 0.1.0 judge downloads. The macOS dmg is unsigned and not notarized. Load the server tarball with docker load and keep the server on your LAN."
+              --title "v1.0.0" \
+              --notes "Matutine 1.0.0. The macOS dmg is unsigned and not notarized. Load the server tarball with docker load and keep the server on your LAN."
           fi
-          draft=$(gh release view v0.1.0 --repo "$GH_REPO" --json isDraft --jq .isDraft)
+          draft=$(gh release view v1.0.0 --repo "$GH_REPO" --json isDraft --jq .isDraft)
           if [[ "$draft" != "false" ]]; then
-            echo "Release v0.1.0 must not be a draft" >&2
+            echo "Release v1.0.0 must not be a draft" >&2
             exit 1
           fi
           expected=$(printf '%s\n' \
-            matutine-android-v0.1.0.apk \
-            matutine-android-bundle-v0.1.0.aab \
-            matutine-linux-v0.1.0.deb \
-            matutine-windows-v0.1.0.msi \
-            matutine-macos-v0.1.0.dmg \
-            matutine-server-v0.1.0.tar.gz | sort)
-          actual=$(gh release view v0.1.0 --repo "$GH_REPO" --json assets --jq '.assets[].name' | sort)
+            matutine-android-v1.0.0.apk \
+            matutine-android-bundle-v1.0.0.aab \
+            matutine-linux-v1.0.0.deb \
+            matutine-windows-v1.0.0.msi \
+            matutine-macos-v1.0.0.dmg \
+            matutine-server-v1.0.0.tar.gz | sort)
+          actual=$(gh release view v1.0.0 --repo "$GH_REPO" --json assets --jq '.assets[].name' | sort)
           if [[ "$expected" != "$actual" ]]; then
-            echo "Release v0.1.0 assets are not exactly the six required names" >&2
+            echo "Release v1.0.0 assets are not exactly the six required names" >&2
             echo "actual:" >&2
             printf '%s\n' "$actual" >&2
             exit 1
